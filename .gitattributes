@@ -1,0 +1,20 @@
+# Text is stored with LF endings everywhere, so the command-line launcher works on Linux and macOS
+# even when a file was last saved on Windows.
+* text=auto eol=lf
+
+# Never touch these byte for byte.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.odt binary
+*.ods binary
+*.odp binary
+*.epub binary

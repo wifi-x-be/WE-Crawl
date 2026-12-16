@@ -1,0 +1,316 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 WIFI-X
+// WECRAWL - command line. `wecrawl --help` lists everything.
+import fs from 'node:fs';
+import path from 'node:path';
+import { callTool, mcpTools, openAiTools, inputSchemaTools } from '../src/tools.js';
+import { serveMcp } from '../src/mcp.js';
+import { portNumber, serveHttp } from '../src/server.js';
+import { closeBrowsers, browserInfo, findBrowser, openLoginWindow } from '../src/browser.js';
+import { clearCache } from '../src/cache.js';
+import { describeError, WecrawlError } from '../src/errors.js';
+import { config, VERSION } from '../src/config.js';
+import { proxyInUse } from '../src/net.js';
+
+const HELP = `WECRAWL ${VERSION} - the web, readable by your AI. Free, local, by WIFI-X.
+
+Usage
+  wecrawl <url>                       read a page as Markdown (same as "scrape")
+  wecrawl scrape <url> [options]      read one page
+  wecrawl search "<query>" [options]  search the web
+  wecrawl map <url> [options]         list the addresses of a site
+  wecrawl crawl <url> [options]       read a site section, page by page
+  wecrawl extract <url> [options]     structured data as JSON
+  wecrawl mcp                         start the MCP server (for any MCP client: VS Code, Cursor...)
+  wecrawl serve [--port 3777]         start the local HTTP API
+  wecrawl login <url>                 sign in to a site once, in WECRAWL's own browser profile
+  wecrawl doctor                      check that everything works on this machine
+  wecrawl tools [--openai|--input-schema]  print the tool definitions as JSON
+  wecrawl cache clear                 empty the cache
+
+Common options
+  --json               print the raw result as JSON
+  --out <file>         write the result to a file instead of the screen
+  --fresh              ignore the cache
+  --max-age <ms>       take a copy from the cache only if it is younger than this, in milliseconds
+                       (0 = always read the page again; scrape, crawl, extract)
+  --help, -h           print this help
+  --version, -v        print the version
+
+scrape
+  --format <list>      markdown,text,html,raw_html,links,images,metadata,outline,hidden_text (default markdown)
+  --full               keep the whole page (navigation, footer...)
+  --render <mode>      auto | always | never
+  --wait-for <x>       CSS selector, or milliseconds, to wait for before reading
+  --mobile             ask for the mobile version
+  --screenshot <file>  also save a PNG of the page (--full-page for the whole page)
+  --max-length <n>     characters to return (default: everything)
+  --start-index <n>    start at this character of the page text, to read a long page in several parts
+  --timeout <ms>       time limit for the page, in milliseconds (default 30000)
+  --profile            use the signed-in profile made with "wecrawl login"
+  --include-tag <css>  keep only the parts that match (repeatable)
+  --exclude-tag <css>  remove the parts that match (repeatable)
+
+read less of a long page (scrape)
+  --outline            only the headings, with the size of each section
+  --section <x>        only this section: its number or its title in the outline (repeatable)
+  --query "<words>"    only the passages that answer these words (--passages <n>, 8 by default)
+  --known <fingerprint>  the fingerprint of an earlier read: says "unchanged" instead of sending the page again
+
+hidden text (scrape, crawl, extract)
+  Text that visitors of a page cannot see and that reads like orders to an AI is set aside and reported.
+  --hidden-text        also print what was set aside (scrape)
+  --no-shield          switch this check off
+
+search
+  --limit <n>  --engine <auto|duckduckgo|bing|startpage|searxng|brave>
+  --country <be>  --language <fr>  --time <day|week|month|year>  --site <example.com>
+  --read <n>           also read the top n results: the passages that match the query
+  --whole              with --read: the beginning of each page instead of the matching passages
+
+map
+  --limit <n>  --search "<words>"  --subdomains  --sitemap <include|only|skip>
+
+crawl
+  --max-pages <n>  --depth <n>  --scope <path|site|domain>
+  --include <pattern>  --exclude <pattern>   (repeatable)
+  --query "<words>"    of every page, only the passages that answer these words (--passages <n> per page)
+  --include-tag <css>  --exclude-tag <css>   keep or remove parts of every page (repeatable)
+  --time-budget <s>    stop after this many seconds and give what was read (default 120)
+  --out <folder>       save one Markdown file per page
+
+extract
+  --field name=selector   (repeatable; "a.more@href" reads an attribute)
+  --include <list>     metadata,json_ld,headings,tables,emails,phones,images,links
+
+mcp, serve
+  --log                one line per request on the error output (same as WECRAWL_LOG=1). The MCP server is
+                       silent without it; "serve" writes these lines by itself when started in a terminal.
+
+serve
+  --port <n>           the port to listen on, 0 to 65535 (default WECRAWL_PORT, then 3777; 0 = any free port)
+  --host <address>     the address to listen on (default 127.0.0.1); any but 127.0.0.1, localhost, ::1 needs WECRAWL_API_KEY
+
+Settings are environment variables (WECRAWL_BROWSER_PATH, WECRAWL_CACHE_TTL, WECRAWL_SEARXNG_URL...):
+see the README. Home page: https://github.com/wifi-x-be/wecrawl`;
+
+const BOOLEAN = new Set(['json', 'fresh', 'full', 'mobile', 'profile', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
+  'outline', 'hidden-text', 'no-shield', 'whole', 'log']);
+const REPEATABLE = new Set(['include', 'exclude', 'field', 'section', 'include-tag', 'exclude-tag']);
+
+function parseArgs(argv) {
+  const flags = {};
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--') { rest.push(...argv.slice(i + 1)); break; }
+    if (a === '-h') { flags.help = true; continue; }
+    if (a === '-v') { flags.version = true; continue; }
+    if (!a.startsWith('--') || a.length < 3) { rest.push(a); continue; }
+    let name = a.slice(2);
+    let value;
+    const eq = name.indexOf('=');
+    if (eq > 0) { value = name.slice(eq + 1); name = name.slice(0, eq); }
+    if (BOOLEAN.has(name)) { flags[name] = value === undefined ? true : !/^(0|false|no)$/i.test(value); continue; }
+    if (value === undefined) {
+      value = argv[++i];
+      if (value === undefined) throw new WecrawlError('invalid_argument', `--${name} needs a value.`);
+    }
+    if (REPEATABLE.has(name)) (flags[name] ||= []).push(value);
+    else flags[name] = value;
+  }
+  return { flags, rest };
+}
+
+const num = (v, name) => {
+  if (v === undefined) return undefined;
+  const x = Number(v);
+  if (!Number.isFinite(x)) throw new WecrawlError('invalid_argument', `--${name} must be a number.`);
+  return x;
+};
+// --max-age is in milliseconds, like --timeout and --wait-for; the tools count max_age in seconds.
+// Rounded down, so that a copy is never older than asked.
+const maxAge = (flags) => { const ms = num(flags['max-age'], 'max-age'); return ms === undefined ? undefined : Math.floor(ms / 1000); };
+const list = (v) => (v === undefined ? undefined : String(v).split(',').map((s) => s.trim()).filter(Boolean));
+const drop = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+function write(flags, text) {
+  if (flags.out) {
+    fs.mkdirSync(path.dirname(path.resolve(flags.out)), { recursive: true });
+    fs.writeFileSync(flags.out, text.endsWith('\n') ? text : `${text}\n`);
+    process.stderr.write(`Saved to ${path.resolve(flags.out)}\n`);
+  } else process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
+}
+
+const slug = (url, k) => {
+  let name = '';
+  try { const u = new URL(url); name = `${u.hostname}${u.pathname}`.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase(); } catch { /* keep the number only */ }
+  return `${String(k + 1).padStart(3, '0')}-${name.slice(0, 80) || 'page'}.md`;
+};
+
+async function run(name, args, flags) {
+  const { data, text } = await callTool(name, drop(args));
+  write(flags, flags.json ? JSON.stringify(data, null, 2) : text);
+  return data;
+}
+
+async function doctor() {
+  const line = (ok, label, detail) => process.stdout.write(`${ok ? '[ok]  ' : '[!!]  '}${label}${detail ? ` - ${detail}` : ''}\n`);
+  let bad = 0;
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  const nodeOk = major > 18 || (major === 18 && minor >= 19);
+  line(nodeOk, `Node.js ${process.versions.node}`, nodeOk ? '' : 'WECRAWL needs Node 18.19 or newer');
+  if (!nodeOk) bad++;
+  const exe = findBrowser();
+  if (!exe) line(false, 'Browser', 'no Chrome, Edge, Brave or Chromium found: pages that need JavaScript, and web search, will be limited');
+  else {
+    try { const info = await browserInfo(); line(true, 'Browser', `${info.product} (${exe})`); } catch (e) { bad++; line(false, 'Browser', describeError(e).message); }
+  }
+  try {
+    fs.mkdirSync(config.cacheDir, { recursive: true });
+    fs.accessSync(config.cacheDir, fs.constants.W_OK);
+    line(true, 'Cache folder', config.cacheDir);
+  } catch { line(false, 'Cache folder', `${config.cacheDir} is not writable (pages will simply not be cached)`); }
+  try { const proxy = proxyInUse(); if (proxy) line(true, 'Proxy', `${proxy} (WECRAWL_PROXY or HTTPS_PROXY)`); } catch (e) { bad++; line(false, 'Proxy', describeError(e).message); }
+  if (config.allowedHosts.length) line(true, 'Allowed sites', `only ${config.allowedHosts.join(', ')} (WECRAWL_ALLOWED_HOSTS); web search works only with a search engine on that list, or through your own SearXNG instance`);
+  const step = async (label, fn) => {
+    const t = Date.now();
+    try { line(true, label, `${await fn()} in ${Date.now() - t} ms`); } catch (e) { bad++; line(false, label, describeError(e).message); }
+  };
+  await step('Read a page', async () => { const { data } = await callTool('wecrawl_scrape', { url: 'https://en.wikipedia.org/wiki/Web_crawler', max_age: 0, render: 'never' }); return `${data.total_length} characters`; });
+  if (exe) await step('Read a page with the browser', async () => { const { data } = await callTool('wecrawl_scrape', { url: 'https://example.com', max_age: 0, render: 'always' }); return `"${data.title}"`; });
+  await step('Search the web', async () => { const { data } = await callTool('wecrawl_search', { query: 'web crawler', limit: 3 }); return `${data.results.length} results from ${data.engine}`; });
+  process.stdout.write(bad ? `\n${bad} problem${bad === 1 ? '' : 's'} found.\n` : '\nEverything works.\n');
+  return bad ? 1 : 0;
+}
+
+async function main() {
+  const { flags, rest } = parseArgs(process.argv.slice(2));
+  if (flags.version) { process.stdout.write(`${VERSION}\n`); return 0; }
+  let command = rest[0];
+  if (!command || flags.help || command === 'help') { process.stdout.write(`${HELP}\n`); return 0; }
+  let target = rest[1];
+  if (/^(https?:\/\/|www\.)/i.test(command) || (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(command) && !fs.existsSync(command))) { target = command; command = 'scrape'; }
+  if (flags.fresh) process.env.WECRAWL_NO_CACHE = '1';
+
+  switch (command) {
+    case 'mcp':
+      await serveMcp(flags.log ? { log: (l) => process.stderr.write(`${l}\n`) } : {});
+      return 0;
+    case 'serve': {
+      // One line per request for a person watching a terminal, or when asked; never into a pipe that nobody may be reading.
+      const chatty = flags.log === undefined ? (config.log || !!process.stderr.isTTY) : flags.log;
+      // Checked here so that the message names the flag; without it, serveHttp reads and checks WECRAWL_PORT.
+      const port = flags.port === undefined ? undefined : portNumber(flags.port, '--port');
+      const api = await serveHttp({ ...drop({ port, host: flags.host }), log: chatty ? (l) => process.stderr.write(`${l}\n`) : () => {} });
+      process.stderr.write(`WECRAWL ${VERSION} is listening on ${api.url}  (GET /health, POST /v1/scrape ...). Ctrl+C to stop.\n`);
+      await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
+      await api.close();
+      return 0;
+    }
+    case 'doctor':
+      return doctor();
+    case 'tools':
+      process.stdout.write(`${JSON.stringify(flags.openai ? openAiTools() : flags['input-schema'] ? inputSchemaTools() : mcpTools(), null, 2)}\n`);
+      return 0;
+    case 'cache':
+      if (target !== 'clear') throw new WecrawlError('invalid_argument', 'Usage: wecrawl cache clear');
+      process.stdout.write(`Removed ${await clearCache()} cached file(s) from ${config.cacheDir}\n`);
+      return 0;
+    case 'login': {
+      if (!target) throw new WecrawlError('invalid_argument', 'Usage: wecrawl login <url>');
+      const url = /^https?:\/\//i.test(target) ? target : `https://${target}`;
+      process.stderr.write(`A browser window opens on ${url}.\nSign in, then close the window. That session stays in ${config.profileDir}\nand is used only when you ask for it (--profile, or use_profile: true).\n`);
+      await openLoginWindow(url);
+      process.stderr.write('Done. The session is saved.\n');
+      return 0;
+    }
+    case 'scrape': {
+      if (!target) throw new WecrawlError('invalid_argument', 'Usage: wecrawl scrape <url>');
+      // --outline alone gives the outline only; next to --format it is added to the list.
+      const formats = list(flags.format) || (flags.outline ? [] : ['markdown']);
+      if (flags.outline && !formats.includes('outline')) formats.push('outline');
+      if (flags['hidden-text'] && !formats.includes('hidden_text')) formats.push('hidden_text');
+      if (flags.screenshot && !formats.includes('screenshot')) formats.push('screenshot');
+      const wait = flags['wait-for'];
+      const data = await run('wecrawl_scrape', {
+        url: target, formats, only_main_content: flags.full ? false : undefined, render: flags.render,
+        wait_for: wait === undefined ? undefined : (/^\d+$/.test(wait) ? Number(wait) : wait), mobile: flags.mobile || undefined,
+        max_length: num(flags['max-length'], 'max-length') ?? 0, start_index: num(flags['start-index'], 'start-index'),
+        include_tags: flags['include-tag'], exclude_tags: flags['exclude-tag'],
+        section: flags.section, query: flags.query, max_passages: num(flags.passages, 'passages'), known_fingerprint: flags.known,
+        shield: flags['no-shield'] ? false : undefined,
+        use_profile: flags.profile || undefined, full_page: flags['full-page'] || undefined, timeout: num(flags.timeout, 'timeout'),
+        max_age: maxAge(flags),
+      }, flags);
+      if (flags.screenshot && data.screenshot) {
+        fs.writeFileSync(flags.screenshot, Buffer.from(data.screenshot.data, 'base64'));
+        process.stderr.write(`Screenshot saved to ${path.resolve(flags.screenshot)}\n`);
+      }
+      return 0;
+    }
+    case 'search': {
+      const query = rest.slice(1).join(' ');
+      if (!query) throw new WecrawlError('invalid_argument', 'Usage: wecrawl search "<query>"');
+      await run('wecrawl_search', { query, limit: num(flags.limit, 'limit'), engine: flags.engine, country: flags.country, language: flags.language,
+        time_range: flags.time, site: flags.site, scrape_results: num(flags.read, 'read'), max_length: num(flags['max-length'], 'max-length'),
+        focus: flags.whole ? false : undefined }, flags);
+      return 0;
+    }
+    case 'map':
+      if (!target) throw new WecrawlError('invalid_argument', 'Usage: wecrawl map <url>');
+      await run('wecrawl_map', { url: target, limit: num(flags.limit, 'limit'), search: flags.search, include_subdomains: flags.subdomains || undefined, sitemap: flags.sitemap }, flags);
+      return 0;
+    case 'crawl': {
+      if (!target) throw new WecrawlError('invalid_argument', 'Usage: wecrawl crawl <url>');
+      const folder = flags.out && !/\.(json|md|txt)$/i.test(flags.out) ? flags.out : '';
+      const args = drop({ url: target, max_pages: num(flags['max-pages'], 'max-pages'), max_depth: num(flags.depth, 'depth'), scope: flags.scope,
+        include: flags.include, exclude: flags.exclude, only_main_content: flags.full ? false : undefined, render: flags.render,
+        include_tags: flags['include-tag'], exclude_tags: flags['exclude-tag'],
+        query: flags.query, max_passages: num(flags.passages, 'passages'), shield: flags['no-shield'] ? false : undefined,
+        max_length: num(flags['max-length'], 'max-length') ?? (folder || flags.out ? 0 : undefined), time_budget: num(flags['time-budget'], 'time-budget'),
+        max_age: maxAge(flags) });
+      if (!folder) { await run('wecrawl_crawl', args, flags); return 0; }
+      const { data } = await callTool('wecrawl_crawl', args, { onPage: (k, total, url) => process.stderr.write(`  ${k}/${total} ${url}\n`) });
+      fs.mkdirSync(folder, { recursive: true });
+      const index = data.pages.map((p, k) => {
+        const file = slug(p.url, k);
+        fs.writeFileSync(path.join(folder, file), `<!-- ${p.url} -->\n\n${p.markdown || p.text || ''}\n`);
+        return { file, url: p.url, title: p.title };
+      });
+      fs.writeFileSync(path.join(folder, 'index.json'), JSON.stringify({ url: data.url, stats: data.stats, pages: index, errors: data.errors || [] }, null, 2));
+      process.stderr.write(`${index.length} page(s) saved to ${path.resolve(folder)}\n`);
+      return 0;
+    }
+    case 'extract': {
+      if (!target) throw new WecrawlError('invalid_argument', 'Usage: wecrawl extract <url> [--field name=selector]');
+      const fields = [];
+      for (const f of flags.field || []) {
+        const eq = f.indexOf('=');
+        if (eq < 1) throw new WecrawlError('invalid_argument', `--field expects name=selector (got "${f}").`);
+        let selector = f.slice(eq + 1);
+        const all = selector.endsWith('[]');
+        if (all) selector = selector.slice(0, -2);
+        const at = selector.lastIndexOf('@');
+        const spec = at > 0 && /^[\w-]+$/.test(selector.slice(at + 1)) ? { selector: selector.slice(0, at), attr: selector.slice(at + 1) } : { selector };
+        fields.push([f.slice(0, eq), all ? { ...spec, all: true } : spec]);
+      }
+      // Object.fromEntries and not fields[name] = ...: a field the person calls "__proto__" stays a field like any other.
+      await run('wecrawl_extract', { url: target, fields: fields.length ? Object.fromEntries(fields) : undefined, include: list(flags.include), render: flags.render,
+        wait_for: flags['wait-for'], use_profile: flags.profile || undefined, shield: flags['no-shield'] ? false : undefined, max_age: maxAge(flags) }, flags);
+      return 0;
+    }
+    default:
+      throw new WecrawlError('invalid_argument', `Unknown command "${command}". Run "wecrawl --help".`);
+  }
+}
+
+let code = 0;
+try { code = await main(); } catch (e) {
+  const d = describeError(e);
+  process.stderr.write(`Error (${d.code}): ${d.message}\n`);
+  code = 1;
+}
+await closeBrowsers().catch(() => {});
+process.exitCode = code;

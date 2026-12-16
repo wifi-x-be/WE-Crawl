@@ -1,0 +1,265 @@
+<div align="center">
+
+<img src="assets/banner-fr.png" alt="WE-CRAWL par WIFI·X" width="100%">
+
+# WE-CRAWL
+
+**Un lecteur du web gratuit, qui tourne sur ta machine. Il transforme n'importe quelle page web en Markdown propre pour un agent IA, avec un reçu.**
+
+```bash
+npx -y github:wifi-x-be/wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --outline
+```
+
+par <img src="assets/wifix-logo.png" alt="WIFI·X" height="20"> **WIFI·X** &nbsp;·&nbsp; Fabriqué en Belgique &nbsp;·&nbsp; [English](README.md)
+
+**we care, we manage**
+
+</div>
+
+---
+
+## Ce que tu obtiens
+
+Tu lances la ligne ci-dessus. Tu reçois le sommaire de la page, avec la taille de chaque section, et un reçu :
+
+```text
+URL: https://en.wikipedia.org/wiki/Web_scraping
+Title: Web scraping - Wikipedia
+Status: HTTP 200
+Receipt: read 2026-12-15T22:24:41Z; fingerprint sha256:e7053b46ab3f8c1c; 46,469 characters; robots.txt allows it; 8 hidden blocks checked, nothing set aside
+
+## Outline (19 sections)
+
+1. Web scraping (46,469)
+  2. History (1,557)
+  3. Techniques (7,019)
+  ...
+  12. Legal issues (13,045)
+  ...
+```
+
+(La sortie de l'outil est en anglais.) Ensuite, tu ne lis que la partie utile :
+
+```bash
+npx -y github:wifi-x-be/wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --section "Legal issues"
+```
+
+Ton agent IA a accès aux mêmes fonctions sous forme d'outils, via MCP (voir [Brancher ton agent IA](#brancher-ton-agent-ia)).
+
+---
+
+## Pourquoi c'est gratuit et local
+
+- **Gratuit.** Pas de paiement, pas d'offre payante, aucune fonction mise de côté.
+- **Local.** Il tourne sur ta machine. Pas de compte WE-CRAWL, pas de clé d'API, aucun serveur à nous au milieu : il se connecte directement au site qu'il lit. Il garde un petit cache dans `~/.wecrawl`.
+- **Aucune dépendance npm.** Les pages qui demandent du JavaScript, les captures d'écran et certains moteurs de recherche utilisent un navigateur que tu as déjà (Chrome, Edge, Brave ou Chromium). Sans navigateur, les pages simples fonctionnent quand même.
+- **Poli et prudent par défaut.** Il respecte `robots.txt` et refuse les adresses privées ou locales. La personne qui l'utilise peut désactiver les deux (voir [Réglages](#réglages)).
+- **Une installation, quatre usages :** un serveur MCP pour ton IA, une ligne de commande, une petite API HTTP locale sur `127.0.0.1`, et une bibliothèque.
+
+---
+
+## Installation
+
+Il faut Node 18.19 ou plus récent, et git (npm s'en sert pour récupérer le paquet sur GitHub). Rien à créer ni à s'inscrire.
+
+```bash
+npm install -g github:wifi-x-be/wecrawl
+wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping
+```
+
+Ou lance-le une seule fois, sans installer, comme dans la première ligne ci-dessus. Pour vérifier que tout marche sur ta machine :
+
+```bash
+wecrawl doctor
+```
+
+---
+
+## Ce qu'il fait
+
+En plus de transformer n'importe quelle page en Markdown propre, quatre choses pensées pour les agents IA.
+
+### Le sommaire d'abord
+
+Demande les titres et la taille de chaque section avant de lire toute la page. Ensuite, ne lis que la section utile.
+
+```bash
+wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --outline
+wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --section "Legal issues"
+```
+
+<img src="assets/demo-outline.png" alt="WE-CRAWL qui renvoie le sommaire d'une page avant la lecture complète" width="100%">
+
+### Les passages qui répondent
+
+Pose une question avec `--query`. Au lieu de toute la page, tu reçois les passages qui correspondent, les meilleurs en premier, chacun avec les titres sous lesquels il se trouve. Le classement repose sur le texte seul (BM25), sans modèle d'IA : c'est bien moins coûteux sur une longue page.
+
+```bash
+wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --query "legal issues in the United States"
+```
+
+### Le texte caché, mis de côté
+
+Certaines pages contiennent du texte qu'aucun visiteur ne voit : blocs cachés, texte de la couleur du fond, caractères de largeur nulle. Quand il ressemble à des ordres donnés à une IA, WE-CRAWL le met de côté et le signale, au lieu de le passer à ton agent. `--hidden-text` affiche aussi ce qui a été mis de côté. Sur une page ordinaire, il indique qu'il n'y avait rien.
+
+```bash
+wecrawl scrape https://example.com --hidden-text
+```
+
+<img src="assets/demo-hidden.png" alt="WE-CRAWL qui signale un texte caché ressemblant à des ordres pour une IA, sur une page de test locale" width="100%">
+
+### Un reçu sur chaque page
+
+Chaque résultat porte sa source, l'heure, la méthode (une simple requête ou un navigateur), la taille, une empreinte du texte, et ce que le contrôle du texte caché a trouvé. Redonne l'empreinte plus tard avec `--known`. Si la page n'a pas changé, la réponse est « inchangée » et la page n'est pas renvoyée.
+
+```bash
+wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --known sha256:<empreinte d'une lecture précédente>
+```
+
+Avec `--json`, le même reçu arrive sous forme de données (raccourci ici) :
+
+```jsonc
+{
+  "url": "https://en.wikipedia.org/wiki/Web_scraping",
+  "status": 200,
+  "title": "Web scraping - Wikipedia",
+  "rendered": false,
+  "cached": false,
+  "receipt": {
+    "fetched_at": "2026-12-15T22:24:41Z",
+    "method": "request",
+    "characters": 46469,
+    "fingerprint": "sha256:e7053b46ab3f8c1c...",
+    "robots": "allowed",
+    "hidden_text": { "hidden_blocks_checked": 8, "set_aside": 0 }
+  },
+  "outline": [{ "index": 1, "level": 1, "title": "Web scraping", "length": 46469, "start_index": 0 }],
+  "markdown": "# Web scraping ..."
+}
+```
+
+---
+
+## Six outils
+
+Ton agent IA reçoit six outils via MCP. La ligne de commande en couvre cinq.
+
+| Outil MCP | Ce qu'il fait | Ligne de commande |
+|---|---|---|
+| `wecrawl_scrape` | Lit une page, dans les formats demandés. | `wecrawl scrape <url>` |
+| `wecrawl_search` | Cherche des pages sur le web ; peut lire les passages qui correspondent. | `wecrawl search "<mots>" --read 3` |
+| `wecrawl_map` | Liste les adresses d'un site. | `wecrawl map <url>` |
+| `wecrawl_crawl` | Parcourt une section d'un site, page par page. | `wecrawl crawl <url> --max-pages 50` |
+| `wecrawl_batch_scrape` | Lit plusieurs pages en un seul appel. | MCP, API HTTP et bibliothèque seulement |
+| `wecrawl_extract` | Extrait les champs que tu nommes, en JSON. | `wecrawl extract <url> --field titre=h1 --field lien=a.more@href` |
+
+Les fichiers PDF sont lus comme du texte. `wecrawl --help` liste toutes les options.
+
+---
+
+## Brancher ton agent IA
+
+WE-CRAWL parle MCP en stdio. Ajoute cette entrée dans les réglages MCP de ton client, relance le client, et les six outils apparaissent. C'est la même entrée pour n'importe quel client MCP :
+
+```json
+{
+  "mcpServers": {
+    "wecrawl": {
+      "command": "npx",
+      "args": ["-y", "github:wifi-x-be/wecrawl", "mcp"]
+    }
+  }
+}
+```
+
+Fonctionne avec Claude et d'autres agents IA.
+
+---
+
+## API HTTP locale
+
+Pour des scripts et des automatisations, dans n'importe quel langage. Elle n'écoute que sur `127.0.0.1` et refuse les requêtes venant de pages web.
+
+```bash
+wecrawl serve                      # écoute sur http://127.0.0.1:3777 (--port pour changer)
+```
+
+```bash
+curl http://127.0.0.1:3777/health
+curl -X POST http://127.0.0.1:3777/v1/scrape \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://en.wikipedia.org/wiki/Web_scraping", "formats": ["outline"]}'
+```
+
+Points d'accès : `POST /v1/scrape`, `/v1/search`, `/v1/map`, `/v1/crawl`, `/v1/batch`, `/v1/extract`, et `GET /v1/tools`. Le corps est la liste des arguments de l'outil, en JSON (leurs noms sont dans `wecrawl tools`). La réponse est `{"success": true, "data": {...}, "text": "..."}`, ou `{"success": false, "error": {...}}`. Pour écouter sur une autre adresse, il faut définir `WECRAWL_API_KEY` ; les clients envoient alors `Authorization: Bearer <clé>`.
+
+---
+
+## Bibliothèque
+
+```js
+import { scrape, search, mapSite, crawlSite, extract, htmlToMarkdown } from 'wecrawl';
+
+const page = await scrape('https://en.wikipedia.org/wiki/Web_scraping', { formats: ['markdown', 'outline'] });
+console.log(page.receipt.fingerprint, page.markdown.length);
+```
+
+Le paquet s'installe depuis GitHub (`npm install github:wifi-x-be/wecrawl`), pas depuis le registre npm.
+
+---
+
+## Formats de sortie
+
+Choisis ce que tu veux à chaque requête (`--format` en ligne de commande, une liste séparée par des virgules) :
+
+`markdown` · `text` · `html` · `raw_html` · `links` · `images` · `metadata` · `outline` · `hidden_text` · `screenshot`
+
+Une capture d'écran s'enregistre avec `--screenshot <fichier>` et demande un navigateur.
+
+---
+
+## Réglages
+
+Les réglages sont des variables d'environnement. Les principales :
+
+| Variable | Effet |
+|---|---|
+| `WECRAWL_BROWSER_PATH` | Utilise ce navigateur plutôt que celui trouvé automatiquement. |
+| `WECRAWL_CACHE_TTL` | Durée de conservation d'une page dans le cache, en secondes (3600 par défaut). |
+| `WECRAWL_HOME` | Où WE-CRAWL range ses fichiers (`~/.wecrawl` par défaut). |
+| `WECRAWL_PROXY` | Fait passer tout le trafic par ce proxy HTTP. |
+| `WECRAWL_SEARXNG_URL` | Utilise ta propre instance SearXNG pour la recherche web. |
+| `WECRAWL_ALLOWED_HOSTS` | Ne lit que ces sites, par exemple `docs.python.org, *.github.com`. |
+| `WECRAWL_IGNORE_ROBOTS=1` | N'applique pas `robots.txt`, pour des pages que tu as le droit de lire. |
+| `WECRAWL_ALLOW_PRIVATE=1` | Autorise les adresses privées et locales, sur ta propre machine. |
+| `WECRAWL_API_KEY` | Clé exigée par l'API HTTP quand elle écoute au-delà de `127.0.0.1`. |
+
+`wecrawl cache clear` vide le cache.
+
+---
+
+## Soutenir
+
+WE-CRAWL est gratuit, et il reste gratuit et complet, que quelqu'un donne ou non. S'il t'aide, tu pourras laisser un don pour soutenir les outils ouverts de WIFI·X. Il n'y a pas encore de lien ; quand il ouvrira, il sera ici.
+
+Questions et bugs : [issues GitHub](https://github.com/wifi-x-be/wecrawl/issues). Failles de sécurité : voir [SECURITY.md](SECURITY.md). Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md). Historique des versions : [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## Un outil de la famille WIFI·X
+
+Le premier d'une famille de petits outils locaux de WIFI·X — [wifi-x.be](https://wifi-x.be). Même idée à chaque fois : ça tourne chez toi, et ça montre sa preuve.
+
+---
+
+<div align="center">
+
+**Fabriqué en Belgique par WIFI·X** &nbsp;·&nbsp; [wifi-x.be](https://wifi-x.be)
+
+Sous licence [GNU AGPL v3](LICENSE) (AGPL-3.0-only). Libre d'utilisation, d'étude, de modification et de partage, tant que tes modifications restent ouvertes sous la même licence. Pour utiliser WE-CRAWL dans un produit ou un service fermé sans publier tes modifications, une licence commerciale est disponible auprès de WIFI·X : voir [COMMERCIAL.md](COMMERCIAL.md). Le nom et le logo **WIFI·X** ne sont pas couverts par la licence.
+
+Copyright (C) 2026 WIFI-X
+
+**we care, we manage**
+
+</div>

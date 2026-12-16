@@ -1,0 +1,25 @@
+# dependencies (WECRAWL has none; this is for tools you may add locally)
+node_modules/
+
+# logs and local data
+*.log
+npm-debug.log*
+.wecrawl/
+coverage/
+*.tgz
+
+# secrets never belong here
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+SECRETS.md
+
+# backups and editor or system files
+*.bak
+*.bak-*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
