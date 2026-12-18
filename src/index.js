@@ -4,12 +4,16 @@
 //   import { scrape, search, mapSite, crawlSite, extract } from 'wecrawl';
 import { parseHTML, find } from './html.js';
 import { toMarkdown } from './markdown.js';
-import { mainContent, baseOf } from './extract.js';
+import { normalizeTree } from './normalize.js';
+import { baseOf } from './extract.js';
+import { extractMain } from './candidates.js';
 
 export { scrape, batchScrape, FORMATS } from './scrape.js';
 export { search, SEARCH_ENGINES } from './search.js';
 export { mapSite, crawlSite } from './crawl.js';
 export { extract } from './data.js';
+export { fillSchema } from './schema.js';
+export { recordsOf, microdataOf, stateOf } from './records.js';
 export { TOOLS, callTool, mcpTools, openAiTools, inputSchemaTools } from './tools.js';
 export { serveMcp } from './mcp.js';
 export { serveHttp } from './server.js';
@@ -30,9 +34,10 @@ export { VERSION } from './config.js';
  */
 export function htmlToMarkdown(html, { baseUrl = '', onlyMainContent = false } = {}) {
   const root = parseHTML(html);
+  normalizeTree(root, { baseUrl });
   const base = baseOf(root, baseUrl);
   if (onlyMainContent) {
-    const { node, heading } = mainContent(root);
+    const { node, heading } = extractMain(root, { pageUrl: baseUrl, reparse: () => { const t = parseHTML(html); normalizeTree(t, { baseUrl }); return t; } });
     const md = toMarkdown(node, { baseUrl: base });
     return heading && !/^# /m.test(md) ? `# ${heading}\n\n${md}` : md;
   }

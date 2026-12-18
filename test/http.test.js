@@ -387,13 +387,13 @@ describe('what goes wrong in the request', () => {
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, shield: 'maybe' }), 400, 'invalid_argument'), 'shield must be true or false.');
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, formats: ['markdown', 'pdf'] }), 400, 'invalid_argument'),
       'formats[1] must be one of: markdown, text, html, raw_html, links, images, metadata, outline, hidden_text, screenshot.');
-    assert.equal(refusedWith(await post('/v1/scrape', { url: status, actions: [{ type: 'dance' }] }), 400, 'invalid_argument'), 'actions[0].type must be one of: click, type, press, scroll, wait.');
+    assert.equal(refusedWith(await post('/v1/scrape', { url: status, actions: [{ type: 'dance' }] }), 400, 'invalid_argument'), 'actions[0].type must be one of: click, type, press, scroll, scroll_until_stable, wait.');
     assert.equal(site.hits.length, before);
   });
 
   it('answers an option it does not know with 400, the options it knows and the nearest one', async () => {
     const known = 'url, formats, only_main_content, include_tags, exclude_tags, render, wait_for, actions, mobile, max_length, start_index, section, query, ' +
-      'max_passages, known_fingerprint, shield, max_age, use_profile, full_page, timeout';
+      'max_passages, max_tokens, links, known_fingerprint, shield, max_age, use_profile, full_page, fallback, timeout';
     const status = `${site.base}/status`;
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, typo_option: 1 }), 400, 'invalid_argument'), `Unknown option "typo_option" for wecrawl_scrape. Known options: ${known}.`);
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, max_lenght: 50 }), 400, 'invalid_argument'),

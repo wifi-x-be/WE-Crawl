@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report privately, not in a public issue. Use GitHub security advisories:
-https://github.com/wifi-x-be/wecrawl (Security tab, "Report a vulnerability").
+https://github.com/wifi-x-be/WE-Crawl (Security tab, "Report a vulnerability").
 
 Include the input that triggers the problem and what you observed. We will answer and fix as quickly as we can.
 

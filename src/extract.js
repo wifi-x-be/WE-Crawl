@@ -132,14 +132,14 @@ export function imagesOf(root, baseUrl = '', limit = 150) {
 // Main content
 // ---------------------------------------------------------------------------------------------
 
-const NO_TEXT =new Set(['script', 'style', 'template', 'noscript', 'svg', 'head', 'select', 'textarea', 'datalist']);
+export const NO_TEXT = new Set(['script', 'style', 'template', 'noscript', 'svg', 'head', 'select', 'textarea', 'datalist']);
 const STOP_DESCENT = new Set(['p', 'ul', 'ol', 'dl', 'pre', 'blockquote', 'figure', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   'a', 'span', 'strong', 'em', 'b', 'i', 'code', 'details', 'summary', 'label', 'button', 'picture', 'video', 'audio']);
 const BAD_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary', 'search', 'dialog', 'alertdialog', 'menu',
   'menubar', 'toolbar', 'tablist', 'alert', 'status', 'tooltip']);
 
 // Page furniture that is practically never content.
-const STRONG = new RegExp('(?:^|[^a-z0-9])(?:cookies?|consent|gdpr|cmp|newsletter|popup|pop-up|modal|lightbox|advert\\w*|adsbygoogle|' +
+export const STRONG = new RegExp('(?:^|[^a-z0-9])(?:cookies?|consent|gdpr|cmp|newsletter|popup|pop-up|modal|lightbox|advert\\w*|adsbygoogle|' +
   'ad-?(?:slot|unit|container|wrapper|banner|box|block)|ads|sponsor\\w*|paywall|breadcrumbs?|social-?share|share-?(?:buttons?|bar|tools?)|' +
   'sharing|disqus|outbrain|taboola|skip-?(?:link|to-content|nav)\\w*|navbar|nav-?bar|site-?nav\\w*|top-?nav|main-?nav\\w*|masthead|' +
   'site-?header|site-?footer|page-?footer|footer|sidebar|side-?bar|off-?canvas|drawer|toast|snackbar|sr-only|visually-?hidden|' +
@@ -149,9 +149,9 @@ const WEAK = new RegExp('(?:^|[^a-z0-9])(?:menu|nav|navigation|related|recommend
   'pagination|pager|tags?|tag-?list|more-?(?:posts|stories|articles)|popular|trending|most-?read|also-?read|read-?next|toc|' +
   'table-?of-?contents|on-?this-?page|author-?bio|subscribe|signup|sign-?up|cta|banner|ticker|carousel|slider)(?:$|[^a-z0-9])');
 
-const label = (n) => `${attr(n, 'class') || ''} ${attr(n, 'id') || ''}`.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+export const label = (n) => `${attr(n, 'class') || ''} ${attr(n, 'id') || ''}`.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 
-function isHidden(n) {
+export function isHidden(n) {
   const a = n.attrs;
   if (a.hidden !== undefined || a['aria-hidden'] === 'true') return true;
   const style = a.style;
@@ -159,7 +159,7 @@ function isHidden(n) {
 }
 
 /** One bottom-up pass: visible text length and linked text length of every element. */
-function measure(root) {
+export function measure(root) {
   const stats = new Map();
   const visit = (node, inLink) => {
     let len = 0;

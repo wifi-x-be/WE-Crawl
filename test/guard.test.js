@@ -15,6 +15,7 @@ sandbox();
 const { VERSION, batchScrape, callTool, closeBrowsers, crawlSite, extract, mapSite, scrape } = await import('../src/index.js');
 const wnet = await import('../src/net.js');
 const guard = await import('../src/guard.js');
+wnet.ROBOTS_TIMING.retryDelayMs = 100; // robots.txt is asked twice when it fails (V1.2): the pause between the two is short in tests
 const { closeConnections, decodeBody, httpGet, isHostAllowed, isObviouslyPrivateHost, isPrivateAddress, networkError, normalizeUrl, parseRobots } = wnet;
 
 // A key and a certificate that exist only for these tests (made once with openssl: a self-signed certificate for
@@ -633,13 +634,17 @@ describe('the time limit (WECRAWL_TIMEOUT)', () => {
     assert.deepEqual(said, ['1.5', '10', '0.25', '0.1', '1', '30', '1.23', '1.01', '0']);
   });
 
-  it('treats a robots.txt that never answers as "closed for now", after waiting 10 seconds, and never asks for the page', async () => {
+  it('treats a robots.txt that never answers as "closed for now", after waiting twice, and never asks for the page', async () => {
     const mute = await openRaw((req, res) => { if (req.url === '/robots.txt') return; res.writeHead(200); res.end('<p>never reached</p>'); }, { robots: false });
+    const saved = { ...wnet.ROBOTS_TIMING };
+    Object.assign(wnet.ROBOTS_TIMING, { firstTimeoutMs: 1000, retryTimeoutMs: 1000 });
     const started = Date.now();
-    await refused(scrape(`${mute.base}/page`, { render: 'never' }), 'robots_unavailable',
-      /did not serve its robots\.txt \(no answer in time\), so WECRAWL treats the site as closed to automated readers for now\. Try again in a few minutes\.$/);
-    assert.ok(Date.now() - started >= 9000 && Date.now() - started < 30000, `waited ${Date.now() - started} ms`);
-    assert.deepEqual(mute.hits, ['/robots.txt']);
+    try {
+      await refused(scrape(`${mute.base}/page`, { render: 'never', direct: false }), 'robots_unavailable',
+        /did not serve its robots\.txt \(no answer in time\), so WECRAWL treats the site as closed to automated readers for now\. Try again in a few minutes\.$/);
+    } finally { Object.assign(wnet.ROBOTS_TIMING, saved); }
+    assert.ok(Date.now() - started >= 1900 && Date.now() - started < 15000, `waited ${Date.now() - started} ms`);
+    assert.deepEqual(mute.hits, ['/robots.txt', '/robots.txt']); // the first try and the one retry
   });
 });
 
@@ -855,9 +860,9 @@ describe('robots.txt: obeyed (and ignored when the person running WECRAWL says s
   it('treats a site whose robots.txt fails with 5xx or 429 as closed for now, without asking for the page', async () => {
     for (const status of [500, 503, 429]) {
       const s = await open((url) => (url.pathname === '/robots.txt' ? { status, body: 'trouble' } : statusPage(1)));
-      await refused(scrape(`${s.base}/page`, { render: 'never' }), 'robots_unavailable',
+      await refused(scrape(`${s.base}/page`, { render: 'never', direct: false }), 'robots_unavailable',
         new RegExp(`did not serve its robots\\.txt \\(HTTP ${status}\\), so WECRAWL treats the site as closed to automated readers for now\\. Try again in a few minutes\\.$`));
-      assert.deepEqual(s.hits, ['/robots.txt'], `HTTP ${status}`);
+      assert.deepEqual(s.hits, ['/robots.txt', '/robots.txt'], `HTTP ${status}`); // asked, then once more
     }
   });
 
@@ -912,16 +917,16 @@ describe('robots.txt: obeyed (and ignored when the person running WECRAWL says s
     await new Promise((resolve) => cutting.listen(0, '127.0.0.1', resolve));
     toClose.push({ close: () => new Promise((resolve) => cutting.close(resolve)) });
     const host = `127.0.0.1:${cutting.address().port}`;
-    await refused(scrape(`http://${host}/page`, { render: 'never' }), 'robots_unavailable',
+    await refused(scrape(`http://${host}/page`, { render: 'never', direct: false }), 'robots_unavailable',
       new RegExp(`^${host.replace(/\./g, '\\.')} did not serve its robots\\.txt \\(the connection failed\\), so WECRAWL treats the site as closed to automated readers for now\\. Try again in a few minutes\\.$`));
-    assert.equal(connections, 1, 'only robots.txt was asked for');
+    assert.equal(connections, 2, 'only robots.txt was asked for, twice');
   });
 
   it('keeps robots_disallowed for the rules of a site, and robots_unavailable for a robots.txt it could not read', async () => {
     const ruled = await open((url) => (url.pathname === '/robots.txt' ? { type: 'text/plain', body: 'User-agent: *\nDisallow: /' } : statusPage(1)));
     const failing = await open((url) => (url.pathname === '/robots.txt' ? { status: 502, body: 'bad gateway' } : statusPage(1)));
     await refused(scrape(`${ruled.base}/page`, { render: 'never' }), 'robots_disallowed', /asks automated readers not to open this page \(robots\.txt\)\./);
-    await refused(scrape(`${failing.base}/page`, { render: 'never' }), 'robots_unavailable', /did not serve its robots\.txt \(HTTP 502\)/);
+    await refused(scrape(`${failing.base}/page`, { render: 'never', direct: false }), 'robots_unavailable', /did not serve its robots\.txt \(HTTP 502\)/);
   });
 });
 

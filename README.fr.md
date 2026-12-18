@@ -7,7 +7,7 @@
 **Un lecteur du web gratuit, qui tourne sur ta machine. Il transforme n'importe quelle page web en Markdown propre pour un agent IA, avec un reçu.**
 
 ```bash
-npx -y github:wifi-x-be/wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --outline
+npx -y github:wifi-x-be/WE-Crawl scrape https://en.wikipedia.org/wiki/Web_scraping --outline
 ```
 
 par <img src="assets/wifix-logo.png" alt="WIFI·X" height="20"> **WIFI·X** &nbsp;·&nbsp; Fabriqué en Belgique &nbsp;·&nbsp; [English](README.md)
@@ -41,7 +41,7 @@ Receipt: read 2026-12-15T22:24:41Z; fingerprint sha256:e7053b46ab3f8c1c; 46,469 
 (La sortie de l'outil est en anglais.) Ensuite, tu ne lis que la partie utile :
 
 ```bash
-npx -y github:wifi-x-be/wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --section "Legal issues"
+npx -y github:wifi-x-be/WE-Crawl scrape https://en.wikipedia.org/wiki/Web_scraping --section "Legal issues"
 ```
 
 Ton agent IA a accès aux mêmes fonctions sous forme d'outils, via MCP (voir [Brancher ton agent IA](#brancher-ton-agent-ia)).
@@ -63,7 +63,7 @@ Ton agent IA a accès aux mêmes fonctions sous forme d'outils, via MCP (voir [B
 Il faut Node 18.19 ou plus récent, et git (npm s'en sert pour récupérer le paquet sur GitHub). Rien à créer ni à s'inscrire.
 
 ```bash
-npm install -g github:wifi-x-be/wecrawl
+npm install -g github:wifi-x-be/WE-Crawl
 wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping
 ```
 
@@ -140,6 +140,18 @@ Avec `--json`, le même reçu arrive sous forme de données (raccourci ici) :
 
 ---
 
+## Nouveau dans la 2.0
+
+- **Lit plus de pages.** Une page qui revient vide est relue dans le navigateur. Le navigateur attend le texte qui arrive tard, fait défiler les listes sans fin, ouvre les blocs fermés, lit les cadres, et attend une vérification « Just a moment... » qui se lève toute seule (il n'en résout jamais). Quand la page en ligne ne se lit pas du tout, tu reçois la copie datée d'Internet Archive, bien signalée (`fallback: "none"` pour rester sur la page en ligne).
+- **Un texte plus juste.** Le contenu principal est choisi parmi plusieurs candidats (bloc le plus dense, `<main>` / `<article>`, fil de forum, le JSON-LD de la page), et le reçu dit lequel a gagné. Les tableaux gardent leur forme, les maths sortent en TeX.
+- **Des réponses à la taille d'un agent.** `max_tokens` fait tenir la réponse dans un budget de jetons, `links` choisit des liens dans le texte, des références numérotées ou aucun lien, et chaque résultat dit si la page était `ok`, maigre (`thin`), vide (`empty`), derrière une connexion ou seulement un bandeau cookies.
+- **Une recherche avec des sources, toujours sans clé.** Wikipedia, Wikidata, arXiv, OpenAlex, Crossref, GitHub, npm, PyPI, Hacker News et Marginalia, choisies d'après ta question, avec les moteurs web derrière.
+- **Des données structurées sans modèle d'IA.** `extract` lit l'état applicatif d'une page, ses microdonnées et les fiches d'une liste, et remplit un schéma JSON que tu lui donnes.
+
+Le détail, et ce qui change pour qui utilise la 1.x : [CHANGELOG.md](CHANGELOG.md).
+
+---
+
 ## Six outils
 
 Ton agent IA reçoit six outils via MCP. La ligne de commande en couvre cinq.
@@ -166,7 +178,7 @@ WE-CRAWL parle MCP en stdio. Ajoute cette entrée dans les réglages MCP de ton 
   "mcpServers": {
     "wecrawl": {
       "command": "npx",
-      "args": ["-y", "github:wifi-x-be/wecrawl", "mcp"]
+      "args": ["-y", "github:wifi-x-be/WE-Crawl", "mcp"]
     }
   }
 }
@@ -204,7 +216,7 @@ const page = await scrape('https://en.wikipedia.org/wiki/Web_scraping', { format
 console.log(page.receipt.fingerprint, page.markdown.length);
 ```
 
-Le paquet s'installe depuis GitHub (`npm install github:wifi-x-be/wecrawl`), pas depuis le registre npm.
+Le paquet s'installe depuis GitHub (`npm install github:wifi-x-be/WE-Crawl`), pas depuis le registre npm.
 
 ---
 
@@ -242,7 +254,7 @@ Les réglages sont des variables d'environnement. Les principales :
 
 WE-CRAWL est gratuit, et il reste gratuit et complet, que quelqu'un donne ou non. S'il t'aide, tu pourras laisser un don pour soutenir les outils ouverts de WIFI·X. Il n'y a pas encore de lien ; quand il ouvrira, il sera ici.
 
-Questions et bugs : [issues GitHub](https://github.com/wifi-x-be/wecrawl/issues). Failles de sécurité : voir [SECURITY.md](SECURITY.md). Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md). Historique des versions : [CHANGELOG.md](CHANGELOG.md).
+Questions et bugs : [issues GitHub](https://github.com/wifi-x-be/WE-Crawl/issues). Failles de sécurité : voir [SECURITY.md](SECURITY.md). Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md). Historique des versions : [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

@@ -39,7 +39,8 @@ const partOf = (title) => {
   return whole.slice(from, to < 0 ? undefined : to);
 };
 const detailsOf = (title) => { const part = partOf(title); return part.slice(part.indexOf(`### ${title}: details\n`)); };
-const headOf = (text) => text.split('\n\n---\n\n')[0].split('\n');
+// The Size line (an estimate of the tokens sent) is not what these tests are about: it is taken out of the lines they compare.
+const headOf = (text) => text.split('\n\n---\n\n')[0].split('\n').filter((line) => !/^Size: ~/.test(line));
 const bodyOf = (text) => text.slice(text.indexOf('\n\n---\n\n') + 7);
 const count = (number) => number.toLocaleString('en-US');
 // Scores only rank the passages of one answer: their values are not part of what is promised.
@@ -87,7 +88,7 @@ describe('a long page read from the top', () => {
 describe('the outline of a page', () => {
   it('lists every heading with its level, its size and its place, and nothing of the text', async () => {
     const page = await read({ formats: ['outline'] });
-    assert.deepEqual(Object.keys(page), ['url', 'status', 'title', 'rendered', 'cached', 'receipt', 'outline']);
+    assert.deepEqual(Object.keys(page), ['url', 'status', 'title', 'rendered', 'cached', 'outcome', 'receipt', 'outline']);
     assert.deepEqual(page.outline.map((s) => s.title), [GUIDE, ...TOPICS.flatMap(([title]) => [title, `${title}: details`])]);
     assert.deepEqual(page.outline.map((s) => s.index), Array.from({ length: 25 }, (_, k) => k + 1));
     assert.deepEqual(page.outline.map((s) => s.level), [1, ...TOPICS.flatMap(() => [2, 3])]);

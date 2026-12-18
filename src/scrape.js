@@ -5,7 +5,9 @@
 import crypto from 'node:crypto';
 import { parseHTML, serialize, textOf, find, attr, decodeEntities, select, remove, compileSelector } from './html.js';
 import { toMarkdown } from './markdown.js';
-import { metadataOf, linksOf, imagesOf, mainContent, baseOf } from './extract.js';
+import { normalizeTree } from './normalize.js';
+import { metadataOf, linksOf, imagesOf, baseOf } from './extract.js';
+import { extractMain } from './candidates.js';
 import { httpGet, normalizeUrl, assertPublicHost, assertHostAllowed, assertRobotsAllowed, decodeBody } from './net.js';
 import { renderPage, findBrowser } from './browser.js';
 import { cacheGet, cacheSet } from './cache.js';
@@ -14,6 +16,8 @@ import { outlineOf, publicOutline, pickSections, passagesOf } from './focus.js';
 import { HIDDEN_MARK, shieldTree, shieldMetadata, shieldMarkdown, cleanInvisible, cleanDeep, readsLikeOrders, visibleOrders, shieldWarning } from './shield.js';
 import { WecrawlError, describeError } from './errors.js';
 import { config } from './config.js';
+import { outcomeOf } from './outcome.js';
+import { escalateIfNeeded } from './escalate.js';
 
 // The marks our own browser pass leaves on a rendered page (see browser.js): never part of what the site sent.
 const MARK_IN_HTML = new RegExp(` ${HIDDEN_MARK}="[^"]*"`, 'g');
@@ -39,6 +43,13 @@ function selectorsOf(value, name) {
     }
   }
   return list;
+}
+
+/** What to do when the live page cannot be read: 'archive' (the dated public copy) or 'none'. WECRAWL_ARCHIVE=off wins. */
+function fallbackOf(value) {
+  const v = value == null || value === '' ? 'archive' : String(value).trim().toLowerCase();
+  if (v !== 'archive' && v !== 'none') throw new WecrawlError('invalid_argument', 'fallback must be "archive" or "none".');
+  return /^(off|0|false|no)$/i.test(String(process.env.WECRAWL_ARCHIVE || '').trim()) ? 'none' : v;
 }
 
 /** Accepts the public option names (snake_case) and normalises them. */
@@ -88,8 +99,15 @@ export function scrapeOptions(o = {}) {
     useProfile: !!o.use_profile,
     fullPage: !!o.full_page,
     timeout: clamp(o.timeout, 1000, 180000, config.timeout),
+    fallback: fallbackOf(o.fallback),
+    // The address was asked for by the person, not chosen by WECRAWL (a crawl, a map, a search set this to false):
+    // a robots.txt that does not answer does not stop it (see assertRobotsAllowed).
+    direct: o.direct !== false,
   };
 }
+
+const ROBOTS_UNREACHABLE = 'The robots.txt of this site did not answer. This page was read because it was asked for by its address; ' +
+  'a crawl or a search would leave the site alone until its robots.txt answers.';
 
 // ---------------------------------------------------------------------------------------------
 // Fetching
@@ -132,8 +150,7 @@ export function wallOf(html) {
   const head = html.length > 400000 ? html.slice(0, 400000) : html;
   const rawTitle = (/<title(?:\s[^>]{0,1000})?>([\s\S]{0,300}?)<\/title>/i.exec(head) || [])[1] || '';
   if (!WALL_TITLE.test(decodeEntities(rawTitle)) && !WALL_HTML.test(head) && !(html.length < 300000 && WALL_TEXT.test(head))) return '';
-  const root = parseHTML(head);
-  const body = find(root, (n) => n.tag === 'body');
+  const body = bodyOf(html);
   const text = (body ? textOf(body) : '').replace(/\s+/g, ' ').trim();
   if (text.length >= 1500) return '';
   const title = decodeEntities(rawTitle).trim();
@@ -153,8 +170,20 @@ function protectionOf(html, words = '') {
   return '';
 }
 
+/**
+ * The body of a page, read from where it starts, at most 400 KB of it. A page may carry several hundred KB of
+ * scripts and styles before its body (a news site measured at 711 KB had its body start after 367 KB): cutting
+ * the page at 400 KB from its first byte left almost none of its text, and a page that had passed its check
+ * was then taken for the check itself.
+ */
+function bodyOf(html) {
+  const at = html.length > 400000 ? html.search(/<body[\s>]/i) : -1;
+  const part = at > 0 ? html.slice(at, at + 400000) : (html.length > 400000 ? html.slice(0, 400000) : html);
+  return find(parseHTML(part), (n) => n.tag === 'body');
+}
+
 const pageIsEmpty = (html) => {
-  const body = find(parseHTML(html.length > 400000 ? html.slice(0, 400000) : html), (n) => n.tag === 'body');
+  const body = bodyOf(html);
   return !body || textOf(body).replace(/\s+/g, ' ').trim().length < 40;
 };
 
@@ -182,7 +211,7 @@ function httpError(status, url, rendered) {
 }
 
 /** Decide what a response body is (web page, PDF, JSON, feed, plain text) and decode it. */
-function classify(base, buf, contentType) {
+export function classify(base, buf, contentType) {
   const type = String(contentType || '').toLowerCase().split(';')[0].trim();
   const head = buf.subarray(0, 1024).toString('latin1');
   const page = { ...base, contentType: type };
@@ -216,12 +245,12 @@ function validatorsOf(headers) {
   return out;
 }
 
-async function fetchStatic(u, o) {
+export async function fetchStatic(u, o) {
   // Before each hop of a redirect: the caller's own check first (a crawl keeps to its scope: o.onRedirect),
   // so that a place it refuses is not even asked for its robots.txt; then robots.txt.
   const onRedirect = async (next) => {
     if (o.onRedirect) await o.onRedirect(next);
-    return assertRobotsAllowed(next);
+    return assertRobotsAllowed(next, { direct: o.direct });
   };
   const res = await httpGet(u, { mobile: o.mobile, timeout: o.timeout, onRedirect });
   const page = classify({ url: res.url, status: res.status, rendered: false, warnings: [] }, res.body, res.contentType);
@@ -232,9 +261,9 @@ async function fetchStatic(u, o) {
   return page;
 }
 
-async function fetchRendered(url, o, wantShot) {
+export async function fetchRendered(url, o, wantShot) {
   const r = await renderPage(url, { timeout: o.timeout, waitFor: o.waitFor, actions: o.actions, mobile: o.mobile,
-    screenshot: wantShot, fullPage: o.fullPage, useProfile: o.useProfile });
+    screenshot: wantShot, fullPage: o.fullPage, useProfile: o.useProfile, direct: o.direct });
   const base = { url: r.url, status: r.status, rendered: true, browser: r.browser, warnings: r.warnings };
   const fetch = { at: Date.now(), bytes: r.body ? r.body.length : Buffer.byteLength(r.html || ''), ...validatorsOf(r.headers) };
   // A file the browser fetched but cannot show as a page (PDF, JSON, feed...): read its bytes.
@@ -247,6 +276,11 @@ async function fetchRendered(url, o, wantShot) {
   return page;
 }
 
+/** The cache key of a fetched page: the address, the way it was read and what was asked of the browser. */
+export function pageCacheKey(u, mode, o) {
+  return JSON.stringify(['page', 2, u.href, mode, o.mobile, o.waitFor, o.actions]);
+}
+
 /**
  * Fetch a page (cache, robots.txt, address guard, static then browser) without formatting it.
  * @returns {Promise<object>} { url, requested, status, kind, body, rendered, cached, warnings, ... }
@@ -255,7 +289,7 @@ export async function fetchPage(input, o) {
   const u = normalizeUrl(input);
   assertHostAllowed(u.hostname); // first: a site off the list is not even looked up, and never served from the cache
   await assertPublicHost(u.hostname);
-  const robots = await assertRobotsAllowed(u);
+  const robots = await assertRobotsAllowed(u, { direct: o.direct });
   const wantShot = o.formats.includes('screenshot');
   const interactive = o.actions.length > 0 || o.waitFor !== null;
   let mode = o.render;
@@ -263,11 +297,14 @@ export async function fetchPage(input, o) {
     if (mode === 'never') throw new WecrawlError('invalid_argument', 'wait_for, actions, screenshot and use_profile need the browser: they cannot be combined with render "never".');
     mode = 'always';
   }
-  const key = JSON.stringify(['page', 2, u.href, mode, o.mobile, o.waitFor, o.actions]);
+  const key = pageCacheKey(u, mode, o);
   const cacheable = !o.useProfile;
   if (cacheable && !wantShot) {
     const hit = await cacheGet(key, o.maxAge * 1000);
-    if (hit) return { ...hit.value, fetch: { at: Date.now() - hit.age, ...hit.value.fetch, robots }, cached: true, requested: u.href };
+    if (hit) {
+      const warnings = robots === 'unreachable' ? [...(hit.value.warnings || []), ROBOTS_UNREACHABLE] : hit.value.warnings;
+      return { ...hit.value, warnings, fetch: { at: Date.now() - hit.age, ...hit.value.fetch, robots }, cached: true, requested: u.href };
+    }
   }
 
   let page;
@@ -278,7 +315,13 @@ export async function fetchPage(input, o) {
       page = await fetchStatic(u, o);
     }
   } else {
-    page = await fetchStatic(u, o);
+    try {
+      page = await fetchStatic(u, o);
+    } catch (e) {
+      // A redirect loop is often ended by a cookie the first answer sets: a browser keeps it, a plain read does not.
+      if (!(mode === 'auto' && e instanceof WecrawlError && e.code === 'too_many_redirects' && findBrowser())) throw e;
+      page = await fetchRendered(u.href, o, false);
+    }
     if (page.kind === 'html') plainWall = wallOf(page.body);
     if (mode === 'auto' && (page.wantsBrowser || plainWall)) {
       if (!findBrowser()) {
@@ -303,10 +346,12 @@ export async function fetchPage(input, o) {
   }
   if (page.status >= 400) throw httpError(page.status, page.url, page.rendered);
   page.fetch = { at: Date.now(), ...page.fetch, robots };
+  // Kept without the word about robots.txt: a later read checks robots.txt again and says what it finds then.
   if (cacheable && !page.warnings.length) {
     const { screenshot, ...storable } = page;
     await cacheSet(key, storable);
   }
+  if (robots === 'unreachable') page.warnings = [...page.warnings, ROBOTS_UNREACHABLE];
   return { ...page, cached: false, requested: u.href };
 }
 
@@ -492,6 +537,8 @@ export function receiptOf(page, facts = {}) {
   if (f.lastModified) r.last_modified = f.lastModified;
   if (f.etag) r.etag = f.etag;
   if (facts.hiddenText !== undefined) r.hidden_text = facts.hiddenText;
+  if (facts.extraction) r.extraction = facts.extraction;
+  if (page.archive) r.archive = page.archive;
   return r;
 }
 
@@ -514,6 +561,9 @@ export function present(page, o) {
   const warnings = [...(page.warnings || [])];
   let markdown = '';
   let metadata = {};
+  let hasPassword = false; // a password field in the part kept as the page's content
+  let passwordElsewhere = false; // a password field only in the rest of the page (header sign-in box, hidden form)
+  let extraction = ''; // how the content was chosen (html pages only)
   // The shield: what the visitors of a page cannot see and that reads like orders to an AI is taken out, and listed here.
   const guard = o.shield !== false;
   const found = [];
@@ -528,6 +578,7 @@ export function present(page, o) {
     const marked = !!page.rendered && page.hiddenMarked === true;
     const parse = (first) => {
       const tree = parseHTML(page.body);
+      normalizeTree(tree, { baseUrl: page.url, warnings: first ? warnings : null });
       if (guard) {
         const hits = shieldTree(tree, { rendered: marked, stats: first ? stats : null });
         if (first) found.push(...hits);
@@ -538,6 +589,8 @@ export function present(page, o) {
     const root = parse(true);
     const base = baseOf(root, page.url);
     metadata = metadataOf(root, page.url);
+    const isPassword = (n) => n.tag === 'input' && (attr(n, 'type') || '').toLowerCase() === 'password';
+    const passwordOnPage = !!find(root, isPassword);
     if (guard) shieldMetadata(metadata, found);
     if (wants.has('links')) out.links = linksOf(root, base);
     prune(root);
@@ -545,21 +598,20 @@ export function present(page, o) {
     const fullLength = textOf(bodyEl).replace(/\s+/g, ' ').trim().length;
     let node = bodyEl;
     let heading = '';
+    const reparse = () => { const t = parse(false); prune(t); return t; };
     const chosen = includeTags.length ? pick(root, includeTags) : null;
+    let method = chosen ? 'include_tags' : (o.onlyMainContent ? '' : 'whole_page'), warning = '';
     if (chosen) {
       node = chosen;
       if (!chosen.children.length) warnings.push(`Nothing on this page matches include_tags (${includeTags.join(', ')}).`);
-    } else if (o.onlyMainContent) ({ node, heading } = mainContent(root));
+    } else if (o.onlyMainContent) ({ node, heading, method, warning } = extractMain(root, { pageUrl: page.url, reparse }));
     markdown = toMarkdown(node, { baseUrl: base });
+    // A sign-in wall is a password field in the content itself, not one in a header or a hidden form.
+    hasPassword = passwordOnPage && !!find(node, isPassword);
+    passwordElsewhere = passwordOnPage && !hasPassword;
     if (heading && !/^# /m.test(markdown)) markdown = `# ${heading}\n\n${markdown}`;
-    if (!chosen && o.onlyMainContent && fullLength > 0 && ((markdown.length < 400 && fullLength > 2000) || markdown.length < fullLength * 0.05)) {
-      // The detection threw away almost everything: trust the whole page instead.
-      const again = parse(false);
-      prune(again);
-      node = find(again, (n) => n.tag === 'body') || again;
-      markdown = toMarkdown(node, { baseUrl: base });
-      warnings.push('Main-content detection was not reliable on this page, so the whole page is returned.');
-    }
+    if (warning) warnings.push(warning);
+    extraction = method;
     if (wants.has('images')) out.images = imagesOf(node, base);
     if (!markdown.trim() && !(chosen && !chosen.children.length)) {
       const protection = protectionOf(page.body.length > 400000 ? page.body.slice(0, 400000) : page.body);
@@ -625,12 +677,14 @@ export function present(page, o) {
     }
   }
   out.title = metadata.title || '';
+  out.outcome = { ...outcomeOf({ markdown, kind: page.kind, hasPassword, passwordElsewhere }), via: page.archive ? 'archive' : page.rendered ? 'browser' : 'request', escalated: false };
+  if (out.outcome.code !== 'ok' && out.outcome.code !== 'thin' && markdown.trim()) warnings.push(out.outcome.reason);
   // raw_html is given as it came: the blocks the shield set aside (none with the shield off) are still in it.
   const rawWarning = found.length && out.raw_html !== undefined ? rawHtmlWarning(found.length, page.rendered) : '';
 
   // The receipt. The fingerprint is the one of the whole text of the page, whatever part of it is returned.
   const fingerprint = `sha256:${crypto.createHash('sha256').update(markdown).digest('hex')}`;
-  out.receipt = receiptOf(page, { fingerprint, characters: markdown.length,
+  out.receipt = receiptOf(page, { fingerprint, characters: markdown.length, extraction,
     hiddenText: guard ? { hidden_blocks_checked: stats.examined, set_aside: found.length } : 'not checked (shield off)' });
   if (o.knownFingerprint) {
     out.unchanged = fingerprint.slice(7).startsWith(o.knownFingerprint);
@@ -757,16 +811,41 @@ export function present(page, o) {
  * @returns {Promise<object>} always { url, status, title, rendered, cached, receipt }, plus one field per format asked
  */
 export async function scrape(url, options = {}) {
-  const o = scrapeOptions(options);
-  const page = await fetchPage(url, o);
-  return present(page, o);
+  return readOne(url, scrapeOptions(options));
+}
+
+let archiveModule = null;
+const loadArchive = () => (archiveModule ||= import('./archive.js').catch(() => null));
+
+/**
+ * The one way to read an address: fetch, format, try the browser when a plain read came back empty or thin,
+ * and as a last resort ask the archive fallback (when that module exists). o is the output of scrapeOptions.
+ */
+export async function readOne(url, o) {
+  let result = null;
+  let error = null;
+  try {
+    const page = await fetchPage(url, o);
+    result = present(page, o);
+    result = await escalateIfNeeded(url, page, result, o);
+    if (result.outcome.code !== 'empty') return result;
+  } catch (e) { error = e; }
+  if (o.fallback !== 'none') {
+    const mod = await loadArchive();
+    const alt = mod && typeof mod.archiveFallback === 'function' && await mod.archiveFallback(url, o, { error, result });
+    if (alt) return alt;
+  }
+  if (error) throw error;
+  return result;
 }
 
 /**
  * Read several addresses, a few at a time. Throws only for a wrong call (an option, an entry that is not
  * an address in text); after that, each entry carries its own result or error.
+ * hooks.signal: entries not started when it aborts come back as { ok: false, error: { code: 'cancelled' } };
+ * hooks.onPage(done, total, url): called after each entry.
  */
-export async function batchScrape(urls, options = {}, concurrency = 3) {
+export async function batchScrape(urls, options = {}, concurrency = 3, hooks = {}) {
   const o = scrapeOptions(options);
   const given = urls == null ? [] : (Array.isArray(urls) ? urls : [urls]);
   // An entry that is not an address in text is a mistake in the call: said before anything is read, not dropped in silence.
@@ -775,13 +854,21 @@ export async function batchScrape(urls, options = {}, concurrency = 3) {
   const list = [...new Set(given.map((u) => u.trim()))];
   const results = new Array(list.length);
   let next = 0;
+  let done = 0;
+  const signal = hooks && hooks.signal;
   const worker = async () => {
     for (;;) {
       const i = next++;
       if (i >= list.length) return;
-      try { results[i] = { url: list[i], ok: true, result: present(await fetchPage(list[i], o), o) }; } catch (e) {
-        results[i] = { url: list[i], ok: false, error: describeError(e) };
+      if (signal && signal.aborted) {
+        results[i] = { url: list[i], ok: false, error: { code: 'cancelled', message: 'The batch was cancelled before this address was read.' } };
+      } else {
+        try { results[i] = { url: list[i], ok: true, result: await readOne(list[i], o) }; } catch (e) {
+          results[i] = { url: list[i], ok: false, error: describeError(e) };
+        }
       }
+      done++;
+      if (hooks && hooks.onPage) { try { hooks.onPage(done, list.length, list[i]); } catch { /* a listener never stops the batch */ } }
     }
   };
   await Promise.all(Array.from({ length: Math.min(clamp(concurrency, 1, 6, 3), list.length || 1) }, worker));

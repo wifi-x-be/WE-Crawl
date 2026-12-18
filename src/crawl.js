@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { parseHTML, decodeEntities } from './html.js';
 import { linksOf, baseOf } from './extract.js';
 import { httpGet, normalizeUrl, assertPublicHost, assertRobotsAllowed, getRobots, decodeBody } from './net.js';
-import { fetchPage, present, scrapeOptions } from './scrape.js';
+import { fetchPage, readOne, scrapeOptions } from './scrape.js';
 import { WecrawlError, describeError } from './errors.js';
 import { config } from './config.js';
 
@@ -174,7 +174,7 @@ export async function mapSite(input, options = {}) {
 
   if (sitemap !== 'only') {
     try {
-      const page = await fetchPage(start.href, scrapeOptions({ formats: ['links'], render: options.render }));
+      const page = await fetchPage(start.href, scrapeOptions({ formats: ['links'], render: options.render, direct: false }));
       if (page.kind === 'html') {
         const root = parseHTML(page.body);
         add(page.url, 'page', '');
@@ -294,8 +294,8 @@ export async function crawlSite(input, options = {}, hooks = {}) {
       inFlight++;
       try {
         await turn();
-        const page = await fetchPage(item.url, so);
-        const final = canonical(page.url, start);
+        const out = await readOne(item.url, { ...so, fallback: 'none', direct: false });
+        const final = canonical(out.url, start);
         if (final && final.href !== item.url) {
           seen.add(pageKey(final));
           // A browser follows redirects by itself: where it ended up can only be checked here, after the read.
@@ -304,8 +304,7 @@ export async function crawlSite(input, options = {}, hooks = {}) {
         const key = pageKey(final || new URL(item.url));
         if (delivered.has(key)) continue;
         delivered.add(key);
-        const out = present(page, so);
-        if (item.depth < maxDepth) for (const l of out.links || []) enqueue(l.url, page.url, item.depth + 1);
+        if (item.depth < maxDepth) for (const l of out.links || []) enqueue(l.url, out.url, item.depth + 1);
         if (!wantsLinks) delete out.links;
         if (pages.length < maxPages) {
           pages.push({ ...out, depth: item.depth });

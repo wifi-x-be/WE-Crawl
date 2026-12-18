@@ -134,7 +134,7 @@ describe('one version everywhere', () => {
 
   it('is in the signature WECRAWL gives to the sites it reads', async () => {
     const { UA_TOKEN, DEFAULT_UA, MOBILE_UA } = await import('../src/config.js');
-    assert.equal(UA_TOKEN, `WECRAWL/${pkg.version} (+https://github.com/wifi-x-be/wecrawl)`);
+    assert.equal(UA_TOKEN, `WECRAWL/${pkg.version} (+https://github.com/wifi-x-be/WE-Crawl)`);
     assert.ok(DEFAULT_UA.endsWith(UA_TOKEN));
     assert.ok(MOBILE_UA.endsWith(UA_TOKEN));
   });
@@ -144,6 +144,7 @@ describe('what the library offers', () => {
   // Name -> kind. Taking something away from this list is a break for everyone who imports WECRAWL.
   const FUNCTIONS = ['scrape', 'batchScrape', 'search', 'mapSite', 'crawlSite', 'extract', 'callTool', 'mcpTools', 'openAiTools', 'inputSchemaTools',
     'serveMcp', 'serveHttp', 'closeBrowsers', 'findBrowser', 'browserInfo', 'clearCache', 'pdfToText', 'parseHTML', 'select', 'selectOne',
+    'fillSchema', 'recordsOf', 'microdataOf', 'stateOf',
     'outlineOf', 'passagesOf', 'readsLikeOrders', 'htmlToMarkdown'];
   const ARRAYS = ['FORMATS', 'SEARCH_ENGINES', 'TOOLS'];
   const STRINGS = ['VERSION'];
@@ -186,9 +187,10 @@ describe('the six tools, said three ways', () => {
   const inputSchema = lib.inputSchemaTools();
 
   // Every client sends these definitions in every conversation, so each character is paid again and again.
-  // Measured on 2026-12-15: 18957 characters for MCP. The budget is about 10 percent above, so that a new option
+  // Measured on 2026-12-15: 18957 characters for MCP, 13456 after the agent-output package cut the wording, 13811 once the
+  // fallback option joined scrape and batch, 14103 with the sources option of search. The budget is just above, so that a new option
   // is possible but a big growth is noticed and decided on purpose.
-  const BUDGET = 21000;
+  const BUDGET = 14500;
 
   const checkSchema = (schema, where) => {
     assert.equal(schema.type, 'object', `${where}: type`);
@@ -277,16 +279,12 @@ describe('the six tools, said three ways', () => {
     for (const keyword of ['pattern', 'format', 'oneOf', 'anyOf', 'const', 'minLength', 'maxLength', 'exclusiveMinimum', 'uniqueItems']) assert.equal(SCHEMA_KEYWORDS.has(keyword), false, keyword);
   });
 
-  it('say of extract that phone numbers come from tel: links, and how deep fields can be nested', () => {
+  it('say of extract what it reads without an AI model, what a schema gets back, and how deep fields can be nested', () => {
     const extract = toolByName('wecrawl_extract');
-    assert.equal(extract.description, 'Get structured data out of a page as JSON, without any AI model: what the page declares - metadata, JSON-LD such as ' +
-      'products, articles, events; tables; headings; e-mail addresses and phone numbers (from tel: links) - plus any fields you ask for ' +
-      'with CSS selectors. Ideal for prices, lists, tables and contact details, at a fraction of the tokens of the full page. Text that ' +
-      'visitors cannot see and that reads like orders to an AI is taken out before anything is read, and reported.');
-    assert.equal(extract.inputSchema.properties.fields.description, 'Fields to read, by CSS selector. Value forms: "h1" (text of the first match), ' +
-      '"a.more@href" (an attribute; also @html, @markdown), or an object { "selector": ".product", "all": true, "fields": { "name": "h2", ' +
-      '"price": ".price", "link": "a@href" } } to get one record per match ("limit" caps the list; without "all" or "limit" you get the first ' +
-      'match only). A record can hold records of its own: at most 3 levels of nested "fields" below this one.');
+    assert.ok(extract.description.length <= 600, `${extract.description.length} characters`);
+    for (const word of ['JSON-LD', 'phones', 'state', 'microdata', 'records', 'JSON schema', 'data, missing and fill_brief', 'no AI model', 'reads like orders to an AI']) assert.ok(extract.description.includes(word), word);
+    assert.match(extract.inputSchema.properties.fields.description, /Nested 3 levels at most\./);
+    assert.match(extract.inputSchema.properties.schema.description, /^JSON schema to fill: .*format \(date, date-time, uri, email\)/);
   });
 });
 
@@ -361,7 +359,7 @@ describe('the texts of the tools, for one and for many', () => {
   it('says "1 character" for a page, a receipt, a passage and a hidden text of one character', () => {
     const page = text('wecrawl_scrape', { url: 'http://one.example/', status: 200, markdown: 'x', total_length: 1, truncated: true, next_start_index: 1, receipt,
       hidden_text: [{ technique: 'display:none', characters: 1, kinds: ['order'], text: 'x' }] });
-    assert.equal(page.split('\n\n---\n\n')[0], 'URL: http://one.example/\nStatus: HTTP 200\n' +
+    assert.equal(page.split('\n\n---\n\n')[0].replace(/\nSize: ~[\d,]+ tokens/, ''), 'URL: http://one.example/\nStatus: HTTP 200\n' +
       'Receipt: read 2026-12-15T10:00:00Z; fingerprint sha256:0123456789abcdef; 1 character; robots.txt allows it; 1 hidden block checked, nothing set aside\n' +
       'Length: 1 character; this is a part. Call again with start_index: 1 for the rest.');
     assert.ok(page.includes('\n1. Hidden with display:none; 1 character; reads like: order\n'), page);
@@ -372,9 +370,9 @@ describe('the texts of the tools, for one and for many', () => {
   });
 
   it('says "1 more character" when a page among several is cut one character short', () => {
-    // One page alone gets the whole budget of an answer, 90,000 characters: one more is cut.
+    // One page alone gets the whole budget of an answer, 48,000 characters: one more is cut.
     const out = text('wecrawl_crawl', { url: 'http://site.example/', stats: { pages: 1, seconds: 1, failed: 0, skipped_by_robots: 0, left_in_queue: 0 }, errors: [],
-      pages: [{ url: 'http://site.example/', status: 200, markdown: 'x'.repeat(90001) }] });
+      pages: [{ url: 'http://site.example/', status: 200, markdown: 'x'.repeat(48001) }] });
     assert.ok(out.endsWith('\n\n[...cut here: 1 more character. Read this page alone with wecrawl_scrape for all of it.]'), out.slice(-200));
   });
 

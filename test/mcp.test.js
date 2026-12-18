@@ -123,7 +123,7 @@ describe('the handshake of the older revisions', () => {
 
   it('gives the model a short manual that names the tools it can use', async () => {
     const { result } = await hello(main);
-    assert.match(result.instructions, /^WECRAWL reads the public web for you/);
+    assert.match(result.instructions, /^WECRAWL reads the public web/);
     for (const name of ['wecrawl_scrape', 'wecrawl_search', 'wecrawl_map', 'wecrawl_crawl', 'wecrawl_extract']) assert.ok(result.instructions.includes(name), name);
     assert.match(result.instructions, /robots\.txt/);
   });
@@ -153,10 +153,11 @@ describe('the list of tools', () => {
     for (const tool of result.tools) assert.ok(tool.inputSchema.properties[required[tool.name]], `${tool.name}: ${required[tool.name]} is a declared property`);
   });
 
-  it('marks every tool as read-only, non-destructive, repeatable and open to the outside world', async () => {
+  it('marks scrape and extract as able to act on a site (actions, a signed-in profile), the other tools as read-only and repeatable, all as non-destructive and open to the outside world', async () => {
     const { result } = await main.request('tools/list');
     for (const tool of result.tools) {
-      assert.deepEqual(tool.annotations, { title: tool.title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, tool.name);
+      const acts = tool.name === 'wecrawl_scrape' || tool.name === 'wecrawl_extract';
+      assert.deepEqual(tool.annotations, { readOnlyHint: !acts, destructiveHint: false, idempotentHint: !acts, openWorldHint: true }, tool.name);
     }
   });
 

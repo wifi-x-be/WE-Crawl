@@ -12,7 +12,7 @@ const int = (name, fallback) => {
 };
 
 // Bumped by hand, once per release, together with package.json (the quiet-harbour rule).
-export const VERSION = '1.0.0';
+export const VERSION = '2.0.0';
 
 /** Home of everything WECRAWL keeps on disk (cache, optional signed-in browser profile). */
 export function homeDir() {
@@ -47,7 +47,7 @@ export const config = {
   get allowedHosts() { return (env.WECRAWL_ALLOWED_HOSTS || '').split(/[\s,]+/).filter(Boolean); },
 };
 
-export const HOMEPAGE = 'https://github.com/wifi-x-be/wecrawl';
+export const HOMEPAGE = 'https://github.com/wifi-x-be/WE-Crawl';
 
 /**
  * WECRAWL says who it is. The token below ends every User-Agent it sends, so a site owner can tell

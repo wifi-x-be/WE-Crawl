@@ -72,13 +72,13 @@ function failed(result, message) {
   return result.err;
 }
 /** The text of a read without what changes from one run to the next (the time of the receipt, "from cache"). */
-const steady = (text) => text.replace(/^Receipt: .*\n/m, '').replace(', from cache', '');
+const steady = (text) => text.replace(/^Receipt: .*\n/m, '').replace(/^Size: .*\n/m, '').replace(', from cache', '');
 
 describe('help and version', () => {
   it('prints the help on the standard output for --help, -h, "help", and when there is no argument', async () => {
     const reference = worked(await cli(['--help']));
     assert.ok(reference.startsWith(`WECRAWL ${PACKAGE_VERSION} - the web, readable by your AI. Free, local, by WIFI-X.\n\nUsage\n`));
-    assert.ok(reference.endsWith('Home page: https://github.com/wifi-x-be/wecrawl\n'));
+    assert.ok(reference.endsWith('Home page: https://github.com/wifi-x-be/WE-Crawl\n'));
     for (const args of [['-h'], ['help'], [], ['scrape', '--help'], ['serve', '-h'], ['--help', 'nonsense']]) {
       assert.equal(worked(await cli(args)), reference, args.join(' ') || '(no argument)');
     }
@@ -127,7 +127,9 @@ describe('scrape', () => {
     assert.equal(lines[0], `URL: ${site.base}/status`);
     assert.equal(lines[1], 'Title: Status');
     assert.match(lines[2], /^Status: HTTP 200/);
-    assert.match(lines[3], /^Receipt: read \d{4}-\d{2}-\d{2}T[\d:]+Z.*fingerprint sha256:[0-9a-f]{16}; 73 characters/);
+    // A 73-character page is thin: the outcome is said before the receipt.
+    assert.equal(lines[3], 'Outcome: thin - The page has little text (70 characters).');
+    assert.match(lines[4], /^Receipt: read \d{4}-\d{2}-\d{2}T[\d:]+Z.*fingerprint sha256:[0-9a-f]{16}; 73 characters/);
     assert.equal(out.slice(out.indexOf('\n---\n')), '\n---\n\n# Status\n\nThe service is in state number 7. Nothing else to report today.\n');
   });
 
@@ -399,7 +401,7 @@ describe('extract', () => {
   it('prints JSON with the fields asked for, a selector with @ reading an attribute and [] reading every match', async () => {
     const out = worked(await cli(['extract', `${site.base}/prices`, '--field', 'heading=h1', '--field', 'plans=td[]', '--field', 'picture=img@src', '--include', '']));
     const data = JSON.parse(out);
-    assert.equal(out, `${JSON.stringify(data, null, 2)}\n`);
+    assert.equal(out, `${JSON.stringify(data)}\n`, 'compact: no indentation');
     assert.equal(data.url, `${site.base}/prices`);
     assert.equal(data.title, 'Price list');
     assert.deepEqual(data.fields, { heading: 'Price list', plans: ['Basic', '19 EUR', 'Family', '29 EUR'], picture: `${site.base}/img/basic.png` });

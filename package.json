@@ -1,6 +1,6 @@
 {
   "name": "wecrawl",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "The web, readable by your AI. Free, local web reader for AI agents: scrape, search, map, crawl and extract to clean Markdown. Zero dependencies, MCP server included. By WIFI-X.",
   "type": "module",
   "bin": {
@@ -23,7 +23,11 @@
   "scripts": {
     "test": "node test/run.js",
     "mcp": "node bin/wecrawl.js mcp",
-    "doctor": "node bin/wecrawl.js doctor"
+    "doctor": "node bin/wecrawl.js doctor",
+    "bench:quality": "node bench/quality.mjs",
+    "bench:wcxb": "node bench/wcxb.mjs",
+    "bench:live": "node bench/live.mjs",
+    "bench:download": "node bench/download.mjs"
   },
   "engines": {
     "node": ">=18.19"
@@ -48,12 +52,12 @@
   ],
   "author": "WIFI-X (https://wifi-x.be)",
   "license": "AGPL-3.0-only",
-  "homepage": "https://github.com/wifi-x-be/wecrawl#readme",
+  "homepage": "https://github.com/wifi-x-be/WE-Crawl#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wifi-x-be/wecrawl.git"
+    "url": "git+https://github.com/wifi-x-be/WE-Crawl.git"
   },
   "bugs": {
-    "url": "https://github.com/wifi-x-be/wecrawl/issues"
+    "url": "https://github.com/wifi-x-be/WE-Crawl/issues"
   }
 }

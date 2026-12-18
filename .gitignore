@@ -5,6 +5,8 @@ node_modules/
 *.log
 npm-debug.log*
 .wecrawl/
+bench/.data/
+bench/out/
 coverage/
 *.tgz
 

@@ -136,11 +136,12 @@ describe('the answer an AI model reads', () => {
     const { text } = await ask('/docs/router');
     const [head, body] = text.split('\n\n---\n\n');
     const lines = head.split('\n');
-    assert.equal(lines.length, 4);
+    assert.equal(lines.length, 5);
     assert.equal(lines[0], `URL: ${site.base}/docs/router`);
     assert.equal(lines[1], 'Title: Setting up a home router - Fixture Docs');
     assert.match(lines[2], /^Status: HTTP 200(, from cache)?$/);
     assert.match(lines[3], /^Receipt: read \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(?: \(\d+ s ago\))?; fingerprint sha256:[0-9a-f]{16}; 589 characters; robots\.txt allows it; 0 hidden blocks checked, nothing set aside$/);
+    assert.match(lines[4], /^Size: ~\d+ tokens$/);
     assert.equal(body, articleMarkdown(site.base));
   });
 

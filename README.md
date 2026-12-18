@@ -7,7 +7,7 @@
 **A free web reader that runs on your machine. It turns any web page into clean Markdown for an AI agent, with a receipt.**
 
 ```bash
-npx -y github:wifi-x-be/wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --outline
+npx -y github:wifi-x-be/WE-Crawl scrape https://en.wikipedia.org/wiki/Web_scraping --outline
 ```
 
 by <img src="assets/wifix-logo.png" alt="WIFI·X" height="20"> **WIFI·X** &nbsp;·&nbsp; Made in Belgium &nbsp;·&nbsp; [Français](README.fr.md)
@@ -41,7 +41,7 @@ Receipt: read 2026-12-15T22:24:41Z; fingerprint sha256:e7053b46ab3f8c1c; 46,469 
 Then you read only the part you need:
 
 ```bash
-npx -y github:wifi-x-be/wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --section "Legal issues"
+npx -y github:wifi-x-be/WE-Crawl scrape https://en.wikipedia.org/wiki/Web_scraping --section "Legal issues"
 ```
 
 The same thing is available to your AI agent as tools, over MCP (see [Connect your AI agent](#connect-your-ai-agent)).
@@ -63,7 +63,7 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 Needs Node 18.19 or newer, and git (npm uses it to fetch the package from GitHub). Nothing to sign up for.
 
 ```bash
-npm install -g github:wifi-x-be/wecrawl
+npm install -g github:wifi-x-be/WE-Crawl
 wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping
 ```
 
@@ -140,6 +140,18 @@ With `--json`, the same receipt comes as data (shortened here):
 
 ---
 
+## New in 2.0
+
+- **Reads more pages.** A page that comes back empty is read again in the browser. The browser waits for late text, scrolls endless lists, opens closed blocks, reads frames, and waits for a "Just a moment..." check that clears by itself (it never solves one). When the live page cannot be read at all, you get the dated Internet Archive copy, clearly marked (`fallback: "none"` to stay live).
+- **Better text.** The main content is chosen among several candidates (densest block, `<main>` / `<article>`, forum thread, the page's own JSON-LD), and the receipt says which one won. Tables keep their shape, math comes out as TeX.
+- **Answers sized for an agent.** `max_tokens` fits the answer to a token budget, `links` chooses inline links, numbered references or none, and every result says whether the page was `ok`, `thin`, `empty`, behind a sign-in or only a cookie notice.
+- **Search with sources, still keyless.** Wikipedia, Wikidata, arXiv, OpenAlex, Crossref, GitHub, npm, PyPI, Hacker News and Marginalia, chosen from your question, with the web engines behind them.
+- **Structured data without a model.** `extract` reads a page's application state, microdata and listing cards, and fills a JSON Schema you give it.
+
+Details, and what changes for 1.x users: [CHANGELOG.md](CHANGELOG.md).
+
+---
+
 ## Six tools
 
 Your AI agent gets six tools over MCP. The command line covers five of them.
@@ -166,7 +178,7 @@ WE-CRAWL speaks MCP over stdio. Add this entry to your client's MCP settings, re
   "mcpServers": {
     "wecrawl": {
       "command": "npx",
-      "args": ["-y", "github:wifi-x-be/wecrawl", "mcp"]
+      "args": ["-y", "github:wifi-x-be/WE-Crawl", "mcp"]
     }
   }
 }
@@ -204,7 +216,7 @@ const page = await scrape('https://en.wikipedia.org/wiki/Web_scraping', { format
 console.log(page.receipt.fingerprint, page.markdown.length);
 ```
 
-The package is installed from GitHub (`npm install github:wifi-x-be/wecrawl`), not from the npm registry.
+The package is installed from GitHub (`npm install github:wifi-x-be/WE-Crawl`), not from the npm registry.
 
 ---
 
@@ -242,7 +254,7 @@ Settings are environment variables. The common ones:
 
 WE-CRAWL is free, and it stays free and complete whether or not anyone gives a cent. If it helps you, you will be able to leave a donation to support the WIFI·X open tools. There is no link yet; when it opens, it goes here.
 
-Questions and bugs: [GitHub issues](https://github.com/wifi-x-be/wecrawl/issues). Security reports: see [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+Questions and bugs: [GitHub issues](https://github.com/wifi-x-be/WE-Crawl/issues). Security reports: see [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

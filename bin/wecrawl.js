@@ -46,6 +46,8 @@ scrape
   --mobile             ask for the mobile version
   --screenshot <file>  also save a PNG of the page (--full-page for the whole page)
   --max-length <n>     characters to return (default: everything)
+  --max-tokens <n>     token budget for the text (at least 100); says how to read on
+  --links <style>      inline (default) | refs (numbered list at the end) | none (link text only)
   --start-index <n>    start at this character of the page text, to read a long page in several parts
   --timeout <ms>       time limit for the page, in milliseconds (default 30000)
   --profile            use the signed-in profile made with "wecrawl login"
@@ -62,10 +64,12 @@ hidden text (scrape, crawl, extract)
   Text that visitors of a page cannot see and that reads like orders to an AI is set aside and reported.
   --hidden-text        also print what was set aside (scrape)
   --no-shield          switch this check off
+  --no-archive         never fall back to the Internet Archive copy when the live page cannot be read (scrape)
 
 search
   --limit <n>  --engine <auto|duckduckgo|bing|startpage|searxng|brave>
   --country <be>  --language <fr>  --time <day|week|month|year>  --site <example.com>
+  --source <auto|web|arxiv,github,...>  structured sources: wikipedia wikidata arxiv openalex crossref github npm pypi hn marginalia
   --read <n>           also read the top n results: the passages that match the query
   --whole              with --read: the beginning of each page instead of the matching passages
 
@@ -77,6 +81,7 @@ crawl
   --include <pattern>  --exclude <pattern>   (repeatable)
   --query "<words>"    of every page, only the passages that answer these words (--passages <n> per page)
   --include-tag <css>  --exclude-tag <css>   keep or remove parts of every page (repeatable)
+  --max-tokens <n>  --links <inline|refs|none>   budget and link style of the whole answer
   --time-budget <s>    stop after this many seconds and give what was read (default 120)
   --out <folder>       save one Markdown file per page
 
@@ -93,10 +98,10 @@ serve
   --host <address>     the address to listen on (default 127.0.0.1); any but 127.0.0.1, localhost, ::1 needs WECRAWL_API_KEY
 
 Settings are environment variables (WECRAWL_BROWSER_PATH, WECRAWL_CACHE_TTL, WECRAWL_SEARXNG_URL...):
-see the README. Home page: https://github.com/wifi-x-be/wecrawl`;
+see the README. Home page: https://github.com/wifi-x-be/WE-Crawl`;
 
 const BOOLEAN = new Set(['json', 'fresh', 'full', 'mobile', 'profile', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
-  'outline', 'hidden-text', 'no-shield', 'whole', 'log']);
+  'outline', 'hidden-text', 'no-shield', 'no-archive', 'whole', 'log']);
 const REPEATABLE = new Set(['include', 'exclude', 'field', 'section', 'include-tag', 'exclude-tag']);
 
 function parseArgs(argv) {
@@ -238,9 +243,11 @@ async function main() {
         url: target, formats, only_main_content: flags.full ? false : undefined, render: flags.render,
         wait_for: wait === undefined ? undefined : (/^\d+$/.test(wait) ? Number(wait) : wait), mobile: flags.mobile || undefined,
         max_length: num(flags['max-length'], 'max-length') ?? 0, start_index: num(flags['start-index'], 'start-index'),
+        max_tokens: num(flags['max-tokens'], 'max-tokens'), links: flags.links,
         include_tags: flags['include-tag'], exclude_tags: flags['exclude-tag'],
         section: flags.section, query: flags.query, max_passages: num(flags.passages, 'passages'), known_fingerprint: flags.known,
         shield: flags['no-shield'] ? false : undefined,
+        fallback: flags['no-archive'] ? 'none' : undefined,
         use_profile: flags.profile || undefined, full_page: flags['full-page'] || undefined, timeout: num(flags.timeout, 'timeout'),
         max_age: maxAge(flags),
       }, flags);
@@ -254,7 +261,7 @@ async function main() {
       const query = rest.slice(1).join(' ');
       if (!query) throw new WecrawlError('invalid_argument', 'Usage: wecrawl search "<query>"');
       await run('wecrawl_search', { query, limit: num(flags.limit, 'limit'), engine: flags.engine, country: flags.country, language: flags.language,
-        time_range: flags.time, site: flags.site, scrape_results: num(flags.read, 'read'), max_length: num(flags['max-length'], 'max-length'),
+        time_range: flags.time, site: flags.site, sources: flags.source ? list(flags.source) : undefined, scrape_results: num(flags.read, 'read'), max_length: num(flags['max-length'], 'max-length'),
         focus: flags.whole ? false : undefined }, flags);
       return 0;
     }
@@ -269,7 +276,8 @@ async function main() {
         include: flags.include, exclude: flags.exclude, only_main_content: flags.full ? false : undefined, render: flags.render,
         include_tags: flags['include-tag'], exclude_tags: flags['exclude-tag'],
         query: flags.query, max_passages: num(flags.passages, 'passages'), shield: flags['no-shield'] ? false : undefined,
-        max_length: num(flags['max-length'], 'max-length') ?? (folder || flags.out ? 0 : undefined), time_budget: num(flags['time-budget'], 'time-budget'),
+        max_length: num(flags['max-length'], 'max-length') ?? (folder || flags.out ? 0 : undefined),
+        max_tokens: num(flags['max-tokens'], 'max-tokens'), links: flags.links, time_budget: num(flags['time-budget'], 'time-budget'),
         max_age: maxAge(flags) });
       if (!folder) { await run('wecrawl_crawl', args, flags); return 0; }
       const { data } = await callTool('wecrawl_crawl', args, { onPage: (k, total, url) => process.stderr.write(`  ${k}/${total} ${url}\n`) });

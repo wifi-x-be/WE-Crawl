@@ -1,5 +1,55 @@
 # Changelog
 
+## 2.0.0 - 2026-12-18
+
+WE-CRAWL 2 reads more of the web, and says more precisely what it read. Still free, still local, still no npm dependencies and no account.
+
+### Reads more pages
+
+- **Escalation.** A plain read that comes back empty, or thin with scripts on the page, is read again in the browser. A redirect loop that only a cookie can end is retried in the browser too.
+- **A more patient browser.** Each page gets its own time budget. Text that a script adds late is waited for; an endless list is scrolled until it stops growing (with caps, and a warning when a cap is hit); closed `<details>` blocks are opened; frames from the same site are read in place, frames from other sites are named in a warning. Every page gets a fresh browser context, so no cookie carries over from one page to the next.
+- **Checks that clear by themselves.** A "Just a moment..." page that moves on by itself is waited for, and reloaded once, the way a person would. Nothing is solved and nothing is disguised: a check that wants a human stays a `blocked_by_site` error.
+- **Large pages.** The text of a page is read from where its body starts. A page carrying several hundred KB of scripts before its body was sometimes taken for an empty check page after the browser had read it.
+- **robots.txt, patiently.** A robots.txt that fails is asked once more after a short wait (Retry-After is honoured up to 5 s). An answer that is not HTTP gives no rules. When robots.txt still does not answer, a page asked for by its address is read and the receipt says `robots: "unreachable"`; a crawl, a map and a search still leave the site alone until robots.txt answers. Rules that a site does serve are obeyed as before.
+- **Archive fallback.** When the live page cannot be read (HTTP 403, 404, 410, 429 or 5xx, an anti-robot check, no answer, DNS, TLS, a redirect loop) or shows no text, WE-CRAWL looks for the dated Internet Archive copy. The result says so in a warning and in `receipt.archive` (snapshot address, capture date, what happened to the live page). Addresses that look like they carry a secret are never sent. Turn it off per call with `fallback: "none"`, or for good with `WECRAWL_ARCHIVE=off`.
+- **The archive's own robots.txt is asked for while the copy is looked up**, not after. On a day the archive answered slowly, 10 copies arrived in time out of 24 tries instead of 3 (8 pages, 3 passes each).
+- **A browser that starts itself again.** On some Windows machines the browser starts a second, detached copy of itself and the first one quits at once, taking the private pipe with it: every page that needed the browser came back empty. WE-CRAWL now reaches that copy on the loopback port it writes into its throwaway profile, with a small WebSocket client of its own (still no dependency), and still closes it and removes its profile when done, even after the program was killed. `WECRAWL_BROWSER_TRANSPORT=port` starts that way at once (for tests).
+- **Browser folders no longer pile up.** A browser that was still ending could write into its throwaway profile after it had been removed, and the folder came back without its owner note: no run ever removed it again (hundreds were found on one Windows machine). A folder without the note is now removed too, once it has not changed for 10 minutes and no process on the machine was started with it.
+
+### Better text
+
+- **Main-content choice.** Several candidates are compared: the densest block, the page's own `<main>` / `<article>` regions, forum threads, and the article text declared in its JSON-LD when the page itself holds little of it. Cookie banners, link farms and furniture at the end of an article are taken out. `receipt.extraction` says which method won (`density`, `semantic`, `json_ld`, `whole_page`, `include_tags`).
+- **Faithful conversion.** Tables keep their shape across `rowspan` and `colspan`; math is written as TeX (`$...$`, `$$...$$`); text inside shadow DOM and `srcdoc` frames is read; lazy images keep their real address; audio and video leave a short hint. The character set is detected from the headers, the page itself or its bytes, and Windows-1252 is read the way browsers read it, on every Node.js version.
+
+### Answers sized for an agent
+
+- **`max_tokens`** on scrape, crawl and batch scrape: the answer text fits the budget, counting link references and page overhead. A budget too small to say anything useful says so.
+- **`links`**: `inline` (default), `refs` (numbered references, shorter) or `none` (text only).
+- **An outcome on every result**: `ok`, `thin`, `empty`, `login_wall` or `consent_wall`, with the reason. A sign-in form counts as a wall when it sits in the content itself; a sign-in box in the header or a hidden sign-in form beside a real article does not. Over MCP and the HTTP API an empty page is an error result, so a model never mistakes emptiness for content.
+- **`WECRAWL_TOOLS`** turns tools on and off (`lite` = scrape, search, map). The tool list sent to the model is shorter, and its MCP annotations say what is true: scrape and extract can click and type in a page, so they are not marked read-only; search, map, crawl and batch scrape are read-only and idempotent; all of them reach the open web.
+- The local HTTP API stops a read when its client hangs up.
+
+### Search without a key, with sources
+
+- **Structured sources, no key needed**: Wikipedia, Wikidata, arXiv, OpenAlex, Crossref, GitHub, npm, PyPI, Hacker News and Marginalia.
+- **`sources`**: `auto` (default) sends a question to the sources that fit it and falls back to the web engines; `web` uses the engines only; or name the sources yourself. `WECRAWL_SOURCES=off` gives the search of 1.x.
+
+### Structured data without a model
+
+- **`extract` reads what the page already declares**: its application state (`state`), microdata, and the cards of a listing turned into rows (`records`), next to JSON-LD, headings, tables, e-mail addresses and phone numbers.
+- **Give a JSON Schema** and it is filled from those sources and the page text, with no AI model involved. The output is compact.
+
+### For contributors
+
+- `bench/`: a live benchmark that scores what the command line returns against the true text of each page (recall, leakage, coverage, latency, the cause of every miss, comparison with an earlier run), an extraction scorer for a public test set, and a quality scorecard.
+
+### Changes that can affect 1.x users
+
+- Results carry `outcome` and `receipt.extraction`, and may come from the Internet Archive (always marked). Use `fallback: "none"` or `WECRAWL_ARCHIVE=off` to keep to the live page.
+- An empty page is an error result over MCP and the HTTP API.
+- A page asked for by its address is read when the site's robots.txt does not answer (1.x refused it with `robots_unavailable`, which crawl, map and search still give).
+- The tool descriptions sent to the model are shorter and partly reworded.
+
 ## 1.0.0 - 2026-12-16
 
 First public release of WE-CRAWL, by WIFI-X.

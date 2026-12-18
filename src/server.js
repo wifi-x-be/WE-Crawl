@@ -5,7 +5,7 @@
 // coming from web pages, and can be protected with a key.
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { TOOLS, callTool, mcpTools, openAiTools, inputSchemaTools } from './tools.js';
+import { TOOLS, callTool, mcpTools, openAiTools, inputSchemaTools, enabledTools, assertEnabled, emptyPageOf, toolListWarnings } from './tools.js';
 import { closeBrowsers } from './browser.js';
 import { describeError, WecrawlError } from './errors.js';
 import { config, VERSION } from './config.js';
@@ -76,6 +76,7 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
   port = port !== undefined && port !== null ? portNumber(port, 'port') : setting ? portNumber(setting, 'WECRAWL_PORT') : 3777;
   const local = host === '127.0.0.1' || host === 'localhost' || host === '::1';
   const key = config.apiKey;
+  for (const w of toolListWarnings()) { try { process.stderr.write(`[wecrawl] ${w}\n`); } catch { /* nobody is listening */ } }
   if (!local && !key) {
     throw new WecrawlError('invalid_argument', `Listening on ${host} would open WECRAWL to other machines. Set WECRAWL_API_KEY first, or keep the default (127.0.0.1).`);
   }
@@ -111,7 +112,7 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
       // HEAD gets the answer of GET: same status and headers, and Node leaves the body out by itself.
       const reading = req.method === 'GET' || req.method === 'HEAD';
       if (reading && (route === '/' || route === '/health')) {
-        send(200, { name: 'wecrawl', version: VERSION, ok: true, status: 'ok', endpoints: [...ROUTES.keys()].map((r) => `POST /v1/${r}`).concat(['GET /v1/tools']) });
+        send(200, { name: 'wecrawl', version: VERSION, ok: true, status: 'ok', endpoints: [...ROUTES].filter(([, tool]) => enabledTools().some((t) => t.name === tool)).map(([r]) => `POST /v1/${r}`).concat(['GET /v1/tools']) });
         return;
       }
       if (reading && route === '/v1/tools') {
@@ -126,10 +127,18 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
       if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) {
         throw new WecrawlError('unsupported_media_type', 'Send the arguments as JSON (Content-Type: application/json).');
       }
+      assertEnabled(name);
       const args = await readJson(req);
-      const { data, text } = await callTool(name, args);
-      log(`[wecrawl] ${route} ok in ${Date.now() - started} ms`);
-      send(200, { success: true, data, text });
+      // A client that hangs up stops the work: a crawl reads no more pages once the connection is gone.
+      const stop = new AbortController();
+      res.once('close', () => { if (!res.writableFinished) stop.abort(); });
+      const { data, text } = await callTool(name, args, { signal: stop.signal });
+      if (stop.signal.aborted) return;
+      // An empty page is not a success for a program either: success false, with the page result still there.
+      const empty = emptyPageOf(name, data);
+      log(`[wecrawl] ${route} ${empty ? 'empty page' : 'ok'} in ${Date.now() - started} ms`);
+      if (empty) send(200, { success: false, error: { code: 'empty_page', message: empty }, data, text });
+      else send(200, { success: true, data, text });
     } catch (e) {
       const d = describeError(e);
       log(`[wecrawl] ${route} failed in ${Date.now() - started} ms: ${d.code}`);

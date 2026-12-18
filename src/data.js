@@ -2,16 +2,21 @@
 // Copyright (C) 2026 WIFI-X
 // WECRAWL - structured data out of a page, with no AI model involved: what the page declares
 // (metadata, JSON-LD, tables, headings, contacts) plus the fields the caller asks for with CSS selectors.
-import { parseHTML, compileSelector, findAll, attr, textOfBlocks, serialize } from './html.js';
+import { parseHTML, compileSelector, findAll, find, attr, textOfBlocks, serialize } from './html.js';
 import { toMarkdown } from './markdown.js';
 import { structuredOf, linksOf, baseOf, deeperThan } from './extract.js';
 import { fetchPage, scrapeOptions, receiptOf } from './scrape.js';
 import { shieldTree, shieldMetadata, shieldValues, cleanDeep, readsLikeOrders, visibleOrders, shieldWarning } from './shield.js';
 import { WecrawlError } from './errors.js';
+import { stateOf, microdataOf, recordsOf, metaTagsOf } from './records.js';
+import { fillSchema } from './schema.js';
 
 const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const URL_ATTRS = new Set(['href', 'src', 'action', 'poster', 'data-src', 'data-href', 'cite']);
-const PARTS = ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones', 'images', 'links'];
+const PARTS = ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones', 'images', 'links', 'state', 'microdata', 'records'];
+const DEFAULT_PARTS = ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones']; // when neither fields nor a schema is asked for
+const RECORD_PARTS = ['state', 'microdata', 'records']; // read from the page's own markup, shielded like the rest
+const MOST_TEXT = 300000; // characters of the page's text that a schema is filled from
 // Caps keep one odd page from producing a reply nobody can read (amber ceiling).
 const MOST_LEVELS = 100; // how deep the JSON of an address may be nested and still be handed over as data
 const MOST_FIELDS = 60; // in one object of fields
@@ -102,13 +107,23 @@ function ordersInValues(value, path, seen, depth = 0) {
  * @param {object} [options]
  *   fields  - { name: "selector" | "selector@attr" | { selector, attr, all, limit, fields } }; limit is a whole number
  *             from 1 to 1000 (200 when not given), fields nest 3 levels deep at most. Checked whole before any request.
- *   include - which declared parts to return (default: metadata, json_ld, headings, tables, emails, phones)
+ *   include - which declared parts to return (default: metadata, json_ld, headings, tables, emails, phones; nothing when fields
+ *             or a schema is given). Also: images, links, state (the page's own application data), microdata, records (a listing's cards)
+ *   schema  - a JSON schema (object, array, string, number, integer, boolean, enum, format date | date-time | uri | email, required,
+ *             description) to fill from what the page declares: the answer gets data, missing (the paths nothing could fill) and
+ *             fill_brief (for each, the few passages of the page to read for it)
  *   shield  - false to switch the check off (by default, text that visitors cannot see and that reads like
  *             orders to an AI is taken out before anything is read, and reported)
  *   plus the scrape options render, wait_for, actions, mobile, max_age, use_profile, timeout
  */
 export async function extract(url, options = {}) {
-  const include = options.include == null ? ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones']
+  let schema = options.schema;
+  if (typeof schema === 'string') { try { schema = JSON.parse(schema); } catch { throw refuse('schema must be a JSON schema object: { "type": "object", "properties": { "name": { "type": "string" } } }.'); } }
+  if (schema !== undefined && schema !== null && (typeof schema !== 'object' || Array.isArray(schema) || !(schema.type === 'object' || schema.type === 'array' || (schema.properties && typeof schema.properties === 'object')))) {
+    throw refuse('schema must be a JSON schema object: { "type": "object", "properties": { "name": { "type": "string" } } }.');
+  }
+  if (schema === null) schema = undefined;
+  const include = options.include == null ? (options.fields != null || schema ? [] : DEFAULT_PARTS)
     : (Array.isArray(options.include) ? options.include : [options.include]).map((p) => String(p).toLowerCase());
   const unknown = include.filter((p) => !PARTS.includes(p));
   if (unknown.length) throw new WecrawlError('invalid_argument', `Unknown part "${unknown[0]}". Use: ${PARTS.join(', ')}.`);
@@ -162,6 +177,7 @@ export async function extract(url, options = {}) {
           report(found, tally, seen);
           checked = { hidden_blocks_checked: 0, set_aside: found.length };
         }
+        if (schema && out.json !== undefined) Object.assign(out, fillSchema(schema, { state: [{ source: 'json', data: out.json }], base: page.url }));
       }
     } else warnings.push(`This address is not an HTML page (${out.content_type}); use scrape to read its text.`);
     if (page.info && page.info.title) out.title = page.info.title;
@@ -183,9 +199,24 @@ export async function extract(url, options = {}) {
     if (declared.json_ld) shieldValues(declared.json_ld, found, 'structured data', { keep: '' });
   }
   out.title = (declared.metadata && declared.metadata.title) || '';
+  // What the page's own markup holds besides: read when asked for, and for the schema.
+  const own = {};
+  if (include.includes('state') || schema) own.state = stateOf(root);
+  if (include.includes('microdata') || schema) own.microdata = microdataOf(root, base);
+  if (include.includes('records') || schema) own.records = recordsOf(root, base);
   for (const part of include) {
     if (part === 'links') out.links = linksOf(root, base);
+    else if (RECORD_PARTS.includes(part)) { if (own[part] && (!Array.isArray(own[part]) || own[part].length)) out[part] = own[part]; }
     else if (declared[part] !== undefined) out[part] = declared[part];
+  }
+  let filled = null;
+  if (schema) {
+    const html = find(root, (n) => n.tag === 'html');
+    const text = toMarkdown(root, { baseUrl: base }).slice(0, MOST_TEXT);
+    filled = fillSchema(schema, {
+      jsonLd: declared.json_ld, microdata: own.microdata, state: own.state.filter((x) => x.data), records: own.records, text, base,
+      meta: { ...declared.metadata, tags: metaTagsOf(root) }, lang: (html && attr(html, 'lang')) || (declared.metadata && declared.metadata.language) || '',
+    });
   }
   if (plan) {
     out.fields = readFields(root, plan, base);
@@ -196,12 +227,16 @@ export async function extract(url, options = {}) {
   if (guard) {
     const tally = { removed: 0, decoded: '' };
     out.title = cleanDeep(out.title, tally);
-    for (const part of ['metadata', 'json_ld', 'headings', 'tables', 'images', 'links', 'fields']) if (out[part] !== undefined) out[part] = cleanDeep(out[part], tally);
+    for (const part of ['metadata', 'json_ld', 'headings', 'tables', 'images', 'links', 'fields', ...RECORD_PARTS]) if (out[part] !== undefined) out[part] = cleanDeep(out[part], tally);
+    if (filled) { filled.data = cleanDeep(filled.data, tally); filled.fill_brief = cleanDeep(filled.fill_brief, tally); }
     const seen = [];
     ordersInValues(out.title, 'title', seen); // on the tab of every visitor: kept like the rest, and pointed out like the rest
     for (const part of ['fields', 'headings', 'tables']) if (out[part] !== undefined) ordersInValues(out[part], part, seen);
+    // The data of the page's own application, its microdata and its cards: kept as data (used or not), and pointed out.
+    for (const part of RECORD_PARTS) if (own[part]) ordersInValues(own[part], part, seen);
     report(found, tally, seen);
   }
+  if (filled) Object.assign(out, filled);
   out.receipt = receiptOf(page, { hiddenText: guard ? { hidden_blocks_checked: stats.examined, set_aside: found.length } : 'not checked (shield off)' });
   if (warnings.length) out.warnings = warnings;
   return out;

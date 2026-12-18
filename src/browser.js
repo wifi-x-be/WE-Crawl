@@ -2,7 +2,8 @@
 // Copyright (C) 2026 WIFI-X
 // WECRAWL - renders JavaScript pages with the Chromium-family browser already installed on the
 // machine (Chrome, Edge, Brave, Chromium). Nothing is downloaded: the browser is driven through a
-// private pipe, in its own throwaway profile, and all its traffic passes the guard (guard.js).
+// private pipe, in its own throwaway profile, and all its traffic passes the guard (guard.js). A browser
+// that starts itself again, detached, is reached on a loopback port instead (devtools-socket.js).
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,10 +13,24 @@ import { config, identify, MOBILE_UA } from './config.js';
 import { guardRefusal, startGuard, stopGuard } from './guard.js';
 import { assertHostAllowed, assertPublicHost, assertRobotsAllowed, isObviouslyPrivateHost } from './net.js';
 import { HIDDEN_MARK } from './shield.js';
+import { FrameStream, openSocket, parseActivePort } from './devtools-socket.js';
 
 // How far the browser goes when it marks what it does not display: elements looked at, milliseconds spent.
 const MARK_CAP = 60000;
 const MARK_BUDGET = 1500;
+
+// The final read of a page (marking, frames, copy) has its own time, counted from when the read starts: a page
+// that used up its navigation time is still read, and never with a 0.5 s floor.
+const READ_GRACE = 8000;
+// Patience of a person: the "checking your browser" wait, the pause for late text, the scroll for lazy lists.
+const CHECK_FIRST = 8000;
+const CHECK_SECOND = 10000;
+const STABLE_QUIET = 750;
+const STABLE_MAX = 3000;
+const STABLE_MIN_AGE = 1500;
+const PROBE_STEPS = 8;
+const PROBE_MS = 6000;
+const FRAME_TOTAL = 2 * 1024 * 1024;
 
 const IDLE_MS = 45000;
 const MAX_PAGES = 4;
@@ -65,6 +80,7 @@ class Connection {
     this.nextId = 0;
     this.pending = new Map();
     this.listeners = new Map();
+    if (!child) return; // SocketConnection: no pipe
     this.writer = child.stdio[3];
     let parts = [];
     child.stdio[4].on('data', (chunk) => {
@@ -109,8 +125,12 @@ class Connection {
       }, timeout);
       this.pending.set(id, { resolve, reject, timer, method });
       const msg = sessionId ? { id, method, params, sessionId } : { id, method, params };
-      this.writer.write(JSON.stringify(msg) + '\0');
+      this.write(JSON.stringify(msg));
     });
+  }
+
+  write(text) {
+    this.writer.write(text + '\0');
   }
 
   on(sessionId, fn) {
@@ -125,6 +145,18 @@ class Connection {
     this.closed = true;
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(error); }
     this.pending.clear();
+  }
+}
+
+/* The same connection over a loopback WebSocket, for a browser that started itself again (launchOnPort). */
+class SocketConnection extends Connection {
+  constructor(socket, rest) {
+    super(null);
+    this.stream = new FrameStream(socket, rest, (text) => this.dispatch(text));
+  }
+
+  write(text) {
+    this.stream.send(text);
   }
 }
 
@@ -149,7 +181,7 @@ const within = (promise, ms) => new Promise((resolve) => {
 /* While a page is open the browser keeps the program running, like any work in progress. Idle, it
    does not: a script that has finished ends at once, and its browser is closed on the way out. */
 function hold(b, on) {
-  for (const h of [b.child, b.child.stderr, b.child.stdio[3], b.child.stdio[4]]) {
+  for (const h of [b.child, b.child.stderr, b.child.stdio[3], b.child.stdio[4], b.socket]) {
     try { if (h) { if (on) h.ref(); else h.unref(); } } catch { /* closed already */ }
   }
 }
@@ -193,10 +225,34 @@ const isRunning = (pid) => { try { process.kill(pid, 0); return true; } catch (e
 /* On Linux and macOS the browser of a run that was killed can keep running on its own. It keeps writing
    into its profile and brings the folder back after it is removed. Its processes are found by the exact
    profile argument they were started with, so no other program can match. (On Windows the browser ends
-   with its program, and its files stay locked until then.) */
-async function orphansOf(dir) {
+   with its program, and its files stay locked until then; except a browser reached on its port, which
+   started itself again, detached: onWindows, then, and it is looked for the same way.) */
+/* Windows: the processes whose command line holds this text, as [process id, command line], other than this
+   program. Null when the list could not be read. The text goes to the system in a variable of its own, never
+   inside the command. */
+async function windowsProcesses(text) {
+  const out = await new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:WECRAWL_PROFILE_DIR) } | ' +
+      'ForEach-Object { [string]$_.ProcessId + [char]9 + $_.CommandLine }'],
+    { env: { ...process.env, WECRAWL_PROFILE_DIR: text }, maxBuffer: 16 * 1024 * 1024, windowsHide: true, timeout: 20000 },
+    (e, stdout) => resolve(e ? null : String(stdout)));
+  });
+  if (out === null) return null;
+  return out.split(/\r?\n/).map((line) => /^(\d+)\t(.*)$/.exec(line))
+    .filter((m) => m && Number(m[1]) !== process.pid).map((m) => [Number(m[1]), m[2]]);
+}
+
+/* The profile argument exactly, in a Windows command line (quoted or not), so that no longer folder name matches. */
+const profileFlag = (dir) => new RegExp(`(^|[\\s"])--user-data-dir="?${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?(?=\\s|$)`);
+
+async function orphansOf(dir, onWindows = false) {
   const flag = `--user-data-dir=${dir}`;
   try {
+    if (process.platform === 'win32' && onWindows) {
+      const exact = profileFlag(dir);
+      return ((await windowsProcesses(dir)) || []).filter(([, line]) => exact.test(line)).map(([pid]) => pid);
+    }
     if (process.platform === 'linux') {
       const found = [];
       for (const name of await fs.promises.readdir('/proc')) {
@@ -218,26 +274,82 @@ async function orphansOf(dir) {
   return [];
 }
 
+/* A folder without the note belongs to no run. A browser that was still ending wrote into it after it had been
+   removed (a browser saves its state as it closes), and the note went with the rest: no run would ever claim it,
+   and such folders piled up. A run's own folder always has its note, written the moment the folder is made. So a
+   folder without one is removed once it has not changed for UNCLAIMED_QUIET and no process on the machine was
+   started with it. A few per run, so that a machine with many of them does not hold one program for long. */
+const UNCLAIMED_QUIET = 10 * 60 * 1000;
+const UNCLAIMED_PER_RUN = 25;
+
+/* When the folder last changed: the folder itself or anything directly in it. */
+async function lastChange(dir) {
+  let last = (await fs.promises.stat(dir)).mtimeMs;
+  for (const name of await fs.promises.readdir(dir)) {
+    try { last = Math.max(last, (await fs.promises.lstat(path.join(dir, name))).mtimeMs); } catch { /* gone meanwhile */ }
+  }
+  return last;
+}
+
+/* Which of these folders a running process was started with. On Windows one look at the process list serves
+   them all. A list that cannot be read counts every folder as used: nothing is removed on a guess. */
+async function inUse(dirs) {
+  const used = new Set();
+  if (process.platform === 'win32') {
+    const procs = await windowsProcesses(path.join(os.tmpdir(), 'wecrawl-'));
+    for (const dir of dirs) {
+      const exact = profileFlag(dir);
+      if (!procs || procs.some(([, line]) => exact.test(line))) used.add(dir);
+    }
+    return used;
+  }
+  for (const dir of dirs) if ((await orphansOf(dir)).length) used.add(dir);
+  return used;
+}
+
+async function sweepUnclaimed(dirs) {
+  const quiet = [];
+  for (const dir of dirs) {
+    if (quiet.length >= UNCLAIMED_PER_RUN) break;
+    try { if (Date.now() - await lastChange(dir) >= UNCLAIMED_QUIET) quiet.push(dir); } catch { /* gone meanwhile */ }
+  }
+  if (!quiet.length) return;
+  const used = await inUse(quiet);
+  for (const dir of quiet) {
+    if (used.has(dir)) continue;
+    // Looked at again just before: a run that made it a moment ago has written its note by now.
+    if (fs.existsSync(path.join(dir, OWNER_FILE))) continue;
+    await removeProfile(dir, 2000);
+  }
+}
+
 /* A run that was killed could not remove its profile. Once per run, remove the profiles whose owner
-   is no longer running. Only folders that carry WECRAWL's own owner note are touched. */
+   is no longer running, and the folders that no run owns any more (sweepUnclaimed). */
 function sweepLeftovers() {
   if (swept) return;
   swept = true;
   const tmp = os.tmpdir();
   fs.promises.readdir(tmp, { withFileTypes: true }).then(async (entries) => {
+    const unclaimed = [];
     for (const e of entries) {
       if (!e.isDirectory() || !/^wecrawl-[A-Za-z0-9]{6}$/.test(e.name)) continue;
       const dir = path.join(tmp, e.name);
       try {
-        const owner = JSON.parse(await fs.promises.readFile(path.join(dir, OWNER_FILE), 'utf8'));
+        let text;
+        try { text = await fs.promises.readFile(path.join(dir, OWNER_FILE), 'utf8'); } catch (err) {
+          if (err && err.code === 'ENOENT') unclaimed.push(dir);
+          continue;
+        }
+        const owner = JSON.parse(text);
         if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 0 || owner.pid === process.pid || isRunning(owner.pid)) continue;
         // A browser still starting would make the folder again, without the note: it is stopped, and gone, first.
-        const orphans = await orphansOf(dir);
+        const orphans = await orphansOf(dir, owner.port === true);
         for (const pid of orphans) { try { process.kill(pid, 'SIGKILL'); } catch { /* ended already */ } }
         for (const end = Date.now() + 5000; orphans.some(isRunning) && Date.now() < end;) await sleep(100);
         await removeProfile(dir, 8000);
       } catch { /* not one of ours, or still in use: left alone */ }
     }
+    await sweepUnclaimed(unclaimed);
   }).catch(() => {});
 }
 
@@ -252,6 +364,8 @@ function onProcessExit() {
   const dirs = [];
   for (const b of live) {
     try { b.child.kill(); } catch { /* already gone */ }
+    // A browser reached on its port is not a child of this program: it is stopped by its own process id.
+    if (b.socket && b.pid) { try { process.kill(b.pid, 'SIGKILL'); } catch { /* already gone */ } }
     if (b.temp) dirs.push(b.dir);
   }
   for (let attempt = 0; dirs.length && attempt < 6; attempt++) {
@@ -303,6 +417,7 @@ async function launch(kind) {
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-quic');
   if (config.noSandbox) args.push('--no-sandbox');
   args.push('about:blank');
+  if (restarts) return launchOnPort(kind, exe, dir, temp, args);
 
   const child = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';
@@ -311,11 +426,11 @@ async function launch(kind) {
   const conn = new Connection(child);
   const b = { kind, exe, dir, temp, child, conn, pages: 0, idleTimer: null, product: '', userAgent: '', queue: [], active: 0 };
   b.exited = new Promise((resolve) => {
-    child.once('exit', () => { conn.fail(new WecrawlError('browser_failed', 'The browser closed unexpectedly.')); live.delete(b); resolve(); });
+    child.once('exit', (code) => { b.exitCode = code; conn.fail(new WecrawlError('browser_failed', 'The browser closed unexpectedly.')); live.delete(b); resolve(); });
     child.once('error', (e) => { conn.fail(new WecrawlError('browser_failed', `Could not start the browser: ${e.message}`)); live.delete(b); resolve(); });
   });
   live.add(b);
-  if (!exitHook) { exitHook = true; process.once('exit', onProcessExit); process.on('beforeExit', onBeforeExit); }
+  watchExit();
 
   try {
     const v = await conn.send('Browser.getVersion', {}, undefined, 20000);
@@ -323,6 +438,12 @@ async function launch(kind) {
     b.userAgent = v.userAgent || '';
     await conn.send('Browser.setDownloadBehavior', { behavior: 'deny' }, undefined, 5000).catch(() => {});
   } catch (e) {
+    if (b.exitCode === 0 && !b.product) {
+      // It quit at once without an error: it started a second copy of itself, detached, that the pipe does not reach.
+      clearTimeout(b.idleTimer);
+      live.delete(b);
+      return launchOnPort(kind, exe, dir, temp, args);
+    }
     await shutdown(b);
     const hint = !temp ? ' The signed-in profile may be open in another window: close the "wecrawl login" window and try again.'
       : (process.platform === 'linux' && !config.noSandbox ? ' In a container or as root, set WECRAWL_NO_SANDBOX=1.' : '');
@@ -332,11 +453,96 @@ async function launch(kind) {
   return b;
 }
 
+function watchExit() {
+  if (!exitHook) { exitHook = true; process.once('exit', onProcessExit); process.on('beforeExit', onBeforeExit); }
+}
+
+/* Some machines start the browser a second time, detached from this program, and the first copy quits at once
+   (exit code 0): the pipe goes with it. Seen on Windows, for a program run inside a job of its own. The second
+   copy writes the loopback port it listens on into its profile (DevToolsActivePort), and is reached there:
+   127.0.0.1 only, behind a path the browser makes up, in a profile that is WECRAWL's own. Once seen, every
+   later browser of this program is started that way, without trying the pipe first. (WECRAWL_BROWSER_TRANSPORT=port
+   starts that way at once: for the tests, on machines where the pipe works.) */
+let restarts = /^port$/i.test(String(process.env.WECRAWL_BROWSER_TRANSPORT || '').trim());
+const PORT_WAIT = 10000;
+
+/* Stops the processes of a browser by the exact profile they run in, then lets them go: never another browser. */
+async function stopByProfile(dir) {
+  const pids = await orphansOf(dir, true);
+  for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* ended already */ } }
+  for (const end = Date.now() + 5000; pids.some(isRunning) && Date.now() < end;) await sleep(100);
+}
+
+async function launchOnPort(kind, exe, dir, temp, pipeArgs) {
+  const args = pipeArgs.map((a) => (a === '--remote-debugging-pipe' ? '--remote-debugging-port=0' : a));
+  const portFile = path.join(dir, 'DevToolsActivePort');
+  // The note says so: a later run that finds this folder knows to look for a browser that outlived its program.
+  if (temp) { try { fs.writeFileSync(path.join(dir, OWNER_FILE), JSON.stringify({ pid: process.pid, started: new Date().toISOString(), port: true })); } catch { /* works without */ } }
+  let stderr = '';
+  let child = null;
+  let found = null;
+  // The copy that quit may hold the profile a moment longer: a temporary profile gets a second try.
+  for (let attempt = 0; attempt < (temp ? 2 : 1) && !found; attempt++) {
+    try { fs.rmSync(portFile, { force: true }); } catch { /* still held: a fresh one replaces it */ }
+    child = spawn(exe, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
+    child.stderr.on('error', () => {});
+    let failed = false;
+    child.once('error', () => { failed = true; });
+    child.once('exit', (code) => { if (code !== 0) failed = true; });
+    for (const end = Date.now() + PORT_WAIT; !found && !failed && Date.now() < end;) {
+      await sleep(100);
+      try { found = parseActivePort(fs.readFileSync(portFile, 'utf8')); } catch { /* not written yet */ }
+    }
+  }
+  const giveUp = async (why) => {
+    try { child.kill(); } catch { /* already gone */ }
+    // Only a throwaway profile is cleared by force: the signed-in one may be open in the person's own login window.
+    if (temp) { await stopByProfile(dir); await removeProfile(dir); }
+    const hint = !temp ? ' The signed-in profile may be open in another window: close the "wecrawl login" window and try again.' : '';
+    const said = stderr.split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' / ');
+    return new WecrawlError('browser_failed', `The browser at "${exe}" did not start${why ? ` (${why})` : ''}.${hint}${said ? ` It said: ${said.slice(0, 300)}` : ''}`);
+  };
+  if (!found) throw await giveUp('it started again on its own, and never said where to reach it');
+  let opened;
+  try { opened = await openSocket(found.port, found.path, 5000); } catch (e) { throw await giveUp(e.message.replace(/\.$/, '')); }
+
+  const conn = new SocketConnection(opened.socket, opened.rest);
+  const b = { kind, exe, dir, temp, child, conn, socket: opened.socket, pid: 0, pages: 0, idleTimer: null, product: '', userAgent: '', queue: [], active: 0 };
+  b.exited = new Promise((resolve) => {
+    opened.socket.once('close', () => { conn.fail(new WecrawlError('browser_failed', 'The browser closed unexpectedly.')); live.delete(b); resolve(); });
+  });
+  live.add(b);
+  watchExit();
+  try {
+    const v = await conn.send('Browser.getVersion', {}, undefined, 20000);
+    b.product = v.product || '';
+    b.userAgent = v.userAgent || '';
+    await conn.send('Browser.setDownloadBehavior', { behavior: 'deny' }, undefined, 5000).catch(() => {});
+    // Its own process id: what stops it if it ever stops answering, as it is not a child of this program.
+    const info = await conn.send('SystemInfo.getProcessInfo', {}, undefined, 5000).catch(() => null);
+    const main = info && Array.isArray(info.processInfo) ? info.processInfo.find((p) => p && p.type === 'browser') : null;
+    if (main && Number.isInteger(main.id) && main.id > 0) b.pid = main.id;
+  } catch {
+    await shutdown(b);
+    throw new WecrawlError('browser_failed', `The browser at "${exe}" did not start (it did not answer on its port).`);
+  }
+  restarts = true;
+  return b;
+}
+
 async function shutdown(b) {
   clearTimeout(b.idleTimer);
   if (!b.conn.closed) { try { await b.conn.send('Browser.close', {}, undefined, 3000); } catch { /* closing anyway */ } }
-  await within(b.exited, 3000);
+  const ended = await within(b.exited, 3000);
   try { b.child.kill(); } catch { /* already gone */ }
+  if (b.socket) {
+    // Not a child of this program: a browser that did not close is stopped by its process id, or by its profile.
+    try { b.socket.destroy(); } catch { /* closed already */ }
+    if (!ended) {
+      if (b.pid) { try { process.kill(b.pid, 'SIGKILL'); } catch { /* ended already */ } } else await stopByProfile(b.dir);
+    }
+  }
   live.delete(b);
   if (b.temp) await removeProfile(b.dir);
 }
@@ -410,19 +616,100 @@ const KEYS = {
 };
 
 // Page titles of the automatic "checking your browser" pages some sites show before the real one.
-const WAITING_ROOM = /^\s*(just a moment|un instant|one moment|checking your browser|verif\w+ (you|that you) are human|ddos-guard|you are being redirected)/i;
+const WAITING_ROOM = /^\s*(just a moment|un instant|one moment|checking your browser|verif\w+ (you|that you) are human|ddos-guard|you are being redirected|please wait|einen moment|un momento|even geduld)/i;
 
-/* Runs inside the page. Serialises the document, including open shadow roots when the browser can. */
-function collectInPage(limit) {
-  const roots = [];
-  const scan = (root) => { for (const el of root.querySelectorAll('*')) if (el.shadowRoot) { roots.push(el.shadowRoot); scan(el.shadowRoot); } };
-  let html = '';
-  try {
-    scan(document);
-    if (roots.length && document.documentElement.getHTML) html = document.documentElement.getHTML({ shadowRoots: roots });
-  } catch (e) { html = ''; }
-  if (!html) html = document.documentElement ? document.documentElement.outerHTML : '';
-  return { html: html.length > limit ? html.slice(0, limit) : html, url: location.href, title: document.title || '', truncated: html.length > limit };
+/* Runs inside the page. Opens the closed <details> blocks that are on show (what a visitor gets with one click on
+   the summary). Nothing else is clicked. A block inside a block that is still closed is not on show: it is looked
+   at again once its parent is open. Returns the blocks it opened: the caller keeps them marked as closed ones, so
+   that what was behind a closed block is still looked at as hidden text (it is read, and checked for orders). */
+function openDetailsIn(doc) {
+  const opened = [];
+  for (const d of doc.querySelectorAll('details:not([open])')) {
+    try {
+      if (d.getClientRects().length === 0) continue; // not displayed (or inside something that is not): left closed
+      d.removeAttribute('name'); // an exclusive group would close the others again
+      d.open = true;
+      opened.push(d);
+    } catch (e) { /* a node that refuses: left as it is */ }
+  }
+  return opened;
+}
+
+/* Runs inside the page. Serialises the document, including open shadow roots when the browser can, and puts the
+   body of each visible same-origin frame in place of the frame, in the copy only: the live page is left as it is.
+   prepare(doc) is called on each frame document before it is copied (open blocks, hidden marking) and says
+   whether the marking of that document was complete. */
+function collectInPage(limit, prepare, mark, frameTotal) {
+  let used = 0;
+  let counter = 0;
+  const token = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+  let framesComplete = true;
+  let framesRead = 0;
+  let framesCut = false;
+  let foreignCount = 0;
+  const foreign = [];
+  const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  // Each qualifying frame gets an empty slot after it for the length of the copy; the slot is swapped for the
+  // wrapper in the text that comes out, and removed again. The frame itself is never touched.
+  const withFrames = (doc, depth, serialise) => {
+    const slots = new Map();
+    const added = [];
+    try {
+      if (depth < 2) {
+        const view = doc.defaultView;
+        for (const f of doc.querySelectorAll('iframe')) {
+          let box;
+          let cs;
+          try { box = f.getBoundingClientRect(); cs = view.getComputedStyle(f); } catch (e) { continue; }
+          if (box.width < 50 || box.height < 50 || cs.visibility === 'hidden' || cs.display === 'none') continue;
+          if (mark && f.hasAttribute(mark)) continue;
+          let child = null;
+          try { child = f.contentDocument; } catch (e) { child = null; }
+          if (!child) {
+            foreignCount++;
+            try { const host = new URL(f.src).host; if (host && !foreign.includes(host)) foreign.push(host); } catch (e) { /* no address to name */ }
+            continue;
+          }
+          if (!child.body || used >= frameTotal) { if (child.body) framesCut = true; continue; }
+          let html;
+          try {
+            if (!prepare(child)) framesComplete = false;
+            html = withFrames(child, depth + 1, () => child.body.innerHTML);
+          } catch (e) { framesComplete = false; continue; }
+          if (used + html.length > frameTotal) { html = html.slice(0, frameTotal - used); framesCut = true; }
+          used += html.length;
+          framesRead++;
+          const id = ++counter;
+          const slot = doc.createElement('div');
+          slot.setAttribute('data-wecrawl-slot', token + '-' + id);
+          f.after(slot);
+          added.push(slot);
+          slots.set(id, '<div data-wecrawl-frame="' + esc(f.src || 'about:srcdoc') + '">' + html + '</div>');
+        }
+      }
+      let out = serialise();
+      for (const [id, rep] of slots) out = out.replace('<div data-wecrawl-slot="' + token + '-' + id + '"></div>', () => rep);
+      return out;
+    } finally {
+      for (const slot of added) { try { slot.remove(); } catch (e) { /* gone already */ } }
+    }
+  };
+  const serialiseMain = () => {
+    const roots = [];
+    const scan = (root) => { for (const el of root.querySelectorAll('*')) if (el.shadowRoot) { roots.push(el.shadowRoot); scan(el.shadowRoot); } };
+    let html = '';
+    try {
+      scan(document);
+      if (roots.length && document.documentElement.getHTML) html = document.documentElement.getHTML({ shadowRoots: roots });
+    } catch (e) { html = ''; }
+    if (!html) html = document.documentElement ? document.documentElement.outerHTML : '';
+    return html;
+  };
+  const html = withFrames(document, 0, serialiseMain);
+  return {
+    html: html.length > limit ? html.slice(0, limit) : html, url: location.href, title: document.title || '', truncated: html.length > limit,
+    frames: { read: framesRead, complete: framesComplete, cut: framesCut, foreign: foreignCount, hosts: foreign.slice(0, 6) },
+  };
 }
 
 /*
@@ -432,8 +719,9 @@ function collectInPage(limit) {
  * A block that is not drawn at all is marked once, at its top. What only hides the letters (size, colour,
  * visibility) can be undone by an inner element, so it is marked on the elements that hold the text themselves.
  */
-function markHiddenInPage(mark, cap, budget) {
+function markHiddenInPage(mark, cap, budget, doc = document) {
   const started = performance.now();
+  const view = doc.defaultView || window;
   const SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, HEAD: 1, META: 1, LINK: 1, TITLE: 1, BASE: 1, BR: 1, HR: 1, WBR: 1 };
   let looked = 0;
   let complete = true;
@@ -454,7 +742,7 @@ function markHiddenInPage(mark, cap, budget) {
       if (++looked > cap || performance.now() - started > budget) { complete = false; return; }
       if (el.hasAttribute(mark)) el.removeAttribute(mark); // only the browser's own word counts, not one the page wrote itself
       let cs;
-      try { cs = getComputedStyle(el); } catch (e) { continue; }
+      try { cs = view.getComputedStyle(el); } catch (e) { continue; }
       let why = '';
       if (cs.display === 'none') why = 'display:none';
       else if (cs.contentVisibility === 'hidden') why = 'content-visibility:hidden';
@@ -465,7 +753,7 @@ function markHiddenInPage(mark, cap, budget) {
         const moved = placed || cs.transform !== 'none';
         const box = el.getBoundingClientRect();
         const closed = cs.display !== 'contents' && (/hidden|clip/.test(cs.overflowX) || /hidden|clip/.test(cs.overflowY));
-        if (moved && (box.right < -200 || box.bottom + window.scrollY < -200 || box.left > window.innerWidth + 3000)) why = 'block pushed off the page';
+        if (moved && (box.right < -200 || box.bottom + view.scrollY < -200 || box.left > view.innerWidth + 3000)) why = 'block pushed off the page';
         else if (placed && /rect\(\s*0(px)?[\s,]+0(px)?[\s,]+0(px)?[\s,]+0(px)?\s*\)/.test(cs.clip)) why = 'clipped to nothing';
         else if (/inset\(\s*(50|100)%|circle\(\s*0/.test(cs.clipPath)) why = 'clipped to nothing';
         else if (closed && (box.width <= 1 || box.height <= 1) && el.textContent.trim()) why = 'squeezed to nothing';
@@ -501,12 +789,12 @@ function markHiddenInPage(mark, cap, budget) {
   };
   let marked = 0;
   try {
-    const root = document.documentElement;
-    const page = colour(getComputedStyle(root).backgroundColor);
-    const body = document.body ? colour(getComputedStyle(document.body).backgroundColor) : null;
+    const root = doc.documentElement;
+    const page = colour(view.getComputedStyle(root).backgroundColor);
+    const body = doc.body ? colour(view.getComputedStyle(doc.body).backgroundColor) : null;
     // The colour of the page itself: the one of <html>, else the one of <body>, else the white of the browser.
     const canvas = page && page[3] >= 0.9 ? page : (body && body[3] >= 0.9 ? body : [255, 255, 255, 1]);
-    if (document.body) visit(root, canvas);
+    if (doc.body) visit(root, canvas);
   } catch (e) { complete = false; }
   for (const [el, why] of todo) { try { el.setAttribute(mark, why); marked++; } catch (e) { /* a node that refuses: left as it is */ } }
   return { looked, marked, complete, ms: Math.round(performance.now() - started) };
@@ -520,7 +808,7 @@ function markHiddenInPage(mark, cap, budget) {
 export async function renderPage(url, opts = {}) {
   const {
     timeout = config.timeout, waitFor = null, actions = [], mobile = false, screenshot = false, fullPage = false,
-    useProfile = false, settle = 5000, robots = true,
+    useProfile = false, settle = 5000, robots = true, autoScroll = true, direct = false,
   } = opts;
   // A site off the allowed list is refused before a browser is even started.
   let asked = null;
@@ -528,7 +816,7 @@ export async function renderPage(url, opts = {}) {
   if (asked && (asked.protocol === 'http:' || asked.protocol === 'https:')) assertHostAllowed(asked.hostname);
   const b = await acquire(useProfile ? 'profile' : 'temp');
   try {
-    return await withSlot(b, () => renderOn(b, String(url), { timeout, waitFor, actions, mobile, screenshot, fullPage, settle, robots }));
+    return await withSlot(b, () => renderOn(b, String(url), { timeout, waitFor, actions, mobile, screenshot, fullPage, settle, robots, autoScroll, direct, ephemeral: !useProfile }));
   } finally {
     release(b);
   }
@@ -540,6 +828,7 @@ async function renderOn(b, url, o) {
   const left = (cap = Infinity) => Math.max(500, Math.min(cap, deadline - Date.now()));
   const warnings = [];
   const state = { mainFrame: null, loader: null, navs: 0, status: 0, headers: {}, mime: '', failed: null, captured: null, asked: url };
+  const inflight = new Set(); // requests that have started and not finished (the network is quiet when it is empty)
   const life = new Map();
   const waiters = new Set();
   const has = (name) => !!state.loader && !!life.get(state.loader) && life.get(state.loader).has(name);
@@ -552,9 +841,18 @@ async function renderOn(b, url, o) {
   });
 
   let targetId = null;
+  let contextId = null;
   let off = () => {};
   try {
-    ({ targetId } = await conn.send('Target.createTarget', { url: 'about:blank' }));
+    // Each page is read in a browser context of its own: what one page stores (cookies, local storage) is not
+    // there for the next. The signed-in profile keeps today's behaviour, its session is what it is for.
+    if (o.ephemeral) {
+      try {
+        ({ browserContextId: contextId } = await conn.send('Target.createBrowserContext', { disposeOnDetach: false }, undefined, 5000));
+        conn.send('Browser.setDownloadBehavior', { behavior: 'deny', browserContextId: contextId }, undefined, 5000).catch(() => {});
+      } catch (e) { if (conn.closed) throw e; contextId = null; }
+    }
+    ({ targetId } = await conn.send('Target.createTarget', { url: 'about:blank', ...(contextId ? { browserContextId: contextId } : {}) }));
     const { sessionId } = await conn.send('Target.attachToTarget', { targetId, flatten: true });
     const send = (method, params, t) => conn.send(method, params, sessionId, t);
     const blockMedia = !o.screenshot;
@@ -625,7 +923,7 @@ async function renderOn(b, url, o) {
           if (!config.allowPrivate && isObviouslyPrivateHost(u.hostname)) verdict = 'private';
           else if (p.resourceType === 'Document') {
             await assertPublicHost(u.hostname);
-            if (main && o.robots) await assertRobotsAllowed(u); // redirects and in-page navigations obey robots.txt too
+            if (main && o.robots) await assertRobotsAllowed(u, { direct: o.direct }); // redirects and in-page navigations obey robots.txt too
           }
           if (!verdict && blockMedia && (p.resourceType === 'Image' || p.resourceType === 'Media' || p.resourceType === 'Font')) verdict = 'media';
         } else if (u.protocol === 'file:' || u.protocol === 'ftp:') {
@@ -657,6 +955,10 @@ async function renderOn(b, url, o) {
           state.headers = p.response.headers || {};
           state.mime = p.response.mimeType || '';
         }
+      } else if (method === 'Network.requestWillBeSent') {
+        inflight.add(p.requestId);
+      } else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
+        inflight.delete(p.requestId);
       } else if (method === 'Page.javascriptDialogOpening') {
         send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
       } else if (method === 'Inspector.targetCrashed') {
@@ -742,18 +1044,90 @@ async function renderOn(b, url, o) {
       }
       return false;
     };
+    // A person waits a little for such a page and presses "reload" once. All of it stays inside the time limit.
+    const slice = (cap) => Math.max(0, Math.min(cap, deadline - Date.now()));
     if (await checking()) {
-      let passed = await checkDone(left(4000));
-      if (!passed && !state.failed && !state.captured) {
+      let passed = await checkDone(slice(CHECK_FIRST));
+      if (!passed && !state.failed && !state.captured && slice(2000) >= 2000) {
         // Ask once more, like a person pressing "reload": the second request carries the cookies the site just set.
         const navs = state.navs;
         await send('Page.reload', {}, left(10000)).catch(() => {});
         await loadedAgain(navs);
-        if (await checking()) passed = await checkDone(left(6000));
+        if (await checking()) passed = await checkDone(slice(CHECK_SECOND));
       }
       if (state.failed) throw state.failed;
       if (state.captured) return captured();
     }
+
+    // Waits for the network to be quiet (up to ms), as seen by this renderer.
+    const quiet = async (ms) => {
+      const end = Date.now() + ms;
+      let since = Date.now();
+      while (Date.now() < end && !state.failed) {
+        if (inflight.size) since = Date.now();
+        else if (Date.now() - since >= 200) return true;
+        await sleep(50);
+      }
+      return inflight.size === 0;
+    };
+    // The page may navigate on its own while we look at it: take the new page as it comes, then go on.
+    const guarded = async (fn) => {
+      const navs = state.navs;
+      try { return await fn(); } catch (e) {
+        if (state.failed) throw state.failed;
+        if (conn.closed) throw e;
+        if (state.navs > navs) await loadedAgain(navs);
+        return undefined;
+      }
+    };
+    const hasActions = Array.isArray(o.actions) && o.actions.length > 0;
+    const hasWait = (typeof o.waitFor === 'number' && o.waitFor > 0) || (typeof o.waitFor === 'string' && !!o.waitFor.trim());
+
+    // Late text: look at the amount of text every 250 ms; the page is quiet once it has not changed for 0.75 s
+    // (and is at least 1.5 s old, the time late scripts need to start), at most 3 s.
+    if (!hasWait && !hasActions && slice(STABLE_MAX + 1000) >= STABLE_MAX) {
+      await guarded(() => evaluate(`new Promise((resolve) => {
+        const size = () => (document.body ? document.body.innerText.length : 0);
+        const begin = performance.now();
+        let last = size(); let since = begin;
+        const tick = () => {
+          const now = performance.now(); const n = size();
+          if (n !== last) { last = n; since = now; }
+          if ((now - since >= ${STABLE_QUIET} && now >= ${STABLE_MIN_AGE}) || now - begin >= ${STABLE_MAX}) { resolve(true); return; }
+          setTimeout(tick, 250);
+        };
+        setTimeout(tick, 250);
+      })`, STABLE_MAX + 3000));
+    }
+
+    // Scrolls one viewport at a time while the text keeps growing (lazy lists, infinite feeds), then back to the top.
+    const scrollLoop = async (maxSteps, ms) => {
+      const navs = state.navs;
+      const started = Date.now();
+      const measure = () => evaluate(`(() => ({ len: document.body ? document.body.innerText.length : 0, vh: window.innerHeight }))()`, 5000);
+      let m = await measure();
+      let steps = 0;
+      let stop = 'stable';
+      let byDeadline = false;
+      for (;;) {
+        if (steps >= maxSteps) { stop = 'steps'; break; }
+        if (Date.now() - started >= ms) { stop = 'time'; break; }
+        if (deadline - Date.now() < 500) { stop = 'time'; byDeadline = true; break; }
+        try { await evaluate(`window.scrollBy(0, ${Math.max(200, Number(m.vh) || 800)})`, 5000); } catch (e) { if (conn.closed) throw e; stop = 'nav'; break; }
+        steps++;
+        await sleep(400);
+        await quiet(1000);
+        if (state.navs > navs || state.failed) { stop = 'nav'; break; }
+        let n;
+        try { n = await measure(); } catch (e) { if (conn.closed) throw e; stop = 'nav'; break; }
+        const grew = m.len > 0 ? (n.len - m.len) / m.len >= 0.1 : n.len > 0;
+        m = n;
+        if (!grew) break;
+      }
+      if (stop === 'nav') { if (state.navs > navs) await loadedAgain(navs); }
+      else { try { await evaluate('window.scrollTo(0, 0)', 5000); } catch (e) { if (conn.closed) throw e; } }
+      return { steps, stop, byDeadline };
+    };
 
     if (typeof o.waitFor === 'number' && o.waitFor > 0) await sleep(Math.min(o.waitFor, left(30000)));
     else if (typeof o.waitFor === 'string' && o.waitFor.trim()) {
@@ -798,6 +1172,12 @@ async function renderOn(b, url, o) {
         await evaluate(js);
         await sleep(400);
         await until(() => has('networkIdle'), left(1500));
+      } else if (type === 'scroll_until_stable') {
+        const steps = Math.min(Math.max(Math.floor(Number(action.max_steps)) || PROBE_STEPS, 1), 30);
+        const ms = Math.min(Math.max(Math.floor(Number(action.milliseconds)) || PROBE_MS, 100), 20000);
+        const r = await scrollLoop(steps, ms);
+        if (r.stop === 'steps') warnings.push(`scroll_until_stable: stopped after ${r.steps} steps (max_steps), the page was still growing.`);
+        else if (r.stop === 'time') warnings.push(r.byDeadline ? 'scroll_until_stable: stopped because the time limit of the call was reached, the page was still growing.' : `scroll_until_stable: stopped after ${Math.round(ms / 100) / 10} s (milliseconds), the page was still growing.`);
       } else {
         warnings.push(`Unknown action "${action.type}" (use wait, click, type, press, scroll).`);
       }
@@ -805,30 +1185,60 @@ async function renderOn(b, url, o) {
       if (state.captured) return captured(); // an action opened a file instead of a page
     }
 
-    // The page is marked and copied in one go, from a world of its own inside the browser: the scripts of the
-    // page cannot have replaced the browser functions used here, and cannot run between the marking and the copy.
-    const reading = `(() => { const markHidden = ${markHiddenInPage.toString()}; const collect = ${collectInPage.toString()};
-      let marks = null; try { marks = markHidden(${JSON.stringify(HIDDEN_MARK)}, ${MARK_CAP}, ${MARK_BUDGET}); } catch (e) { marks = null; }
-      const page = collect(${config.maxBytes}); page.marks = marks; return page; })()`;
+    // Automatic scroll probe: only on a tall page, and only when the caller asked for nothing in particular.
+    if (o.autoScroll !== false && !hasActions && !hasWait && !o.screenshot && !state.failed && slice(2000) >= 2000) {
+      const tall = await guarded(() => evaluate('document.documentElement.scrollHeight > 1.5 * window.innerHeight', 5000));
+      if (tall) {
+        const r = await guarded(() => scrollLoop(PROBE_STEPS, Math.min(PROBE_MS, slice(PROBE_MS))));
+        if (r && (r.stop === 'steps' || r.stop === 'time')) warnings.push('The page kept loading more as it was scrolled; reading stopped at the scroll limit.');
+      }
+    }
+    if (state.failed) throw state.failed;
+
+    // The page is opened (details), marked and copied in one go, from a world of its own inside the browser: the
+    // scripts of the page cannot have replaced the browser functions used here, and cannot run between the marking
+    // and the copy. The read has its own time (READ_GRACE), whatever is left of the navigation time.
+    const reading = (isolated) => `(() => { const MARK = ${JSON.stringify(HIDDEN_MARK)};
+      const openDetails = ${openDetailsIn.toString()}; const markHidden = ${markHiddenInPage.toString()}; const collect = ${collectInPage.toString()};
+      const keep = (opened) => { for (const d of opened) { try { if (!d.hasAttribute(MARK)) d.setAttribute(MARK, 'a closed <details> block'); } catch (e) { /* as it is */ } } };
+      const prepare = (doc) => { let opened = []; try { opened = openDetails(doc); } catch (e) { /* the page is read as it is */ }
+        ${isolated ? `try { const done = markHidden(MARK, ${MARK_CAP}, ${MARK_BUDGET}, doc).complete === true; keep(opened); return done; } catch (e) { return false; }` : 'keep(opened); return false;'} };
+      let marks = null;
+      if (${isolated}) { let opened = []; try { opened = openDetails(document); } catch (e) { /* as it is */ } try { marks = markHidden(MARK, ${MARK_CAP}, ${MARK_BUDGET}); } catch (e) { marks = null; } keep(opened); }
+      else { let opened = []; try { opened = openDetails(document); } catch (e) { /* as it is */ } keep(opened); }
+      const page = collect(${config.maxBytes}, prepare, ${isolated ? 'MARK' : 'null'}, ${FRAME_TOTAL}); page.marks = marks; return page; })()`;
     let page = null;
     let apart = false;
-    try {
-      const world = await send('Page.createIsolatedWorld', { frameId: state.mainFrame, worldName: 'wecrawl' }, left(5000));
-      page = await evaluate(reading, left(20000), world.executionContextId);
-      apart = true;
-    } catch (e) {
-      if (state.failed) throw state.failed;
-      page = null; // a browser that cannot open such a world: the page is read the plain way, just below
+    let readError = null;
+    for (const isolated of [true, false]) {
+      try {
+        let contextId = undefined;
+        if (isolated) contextId = (await send('Page.createIsolatedWorld', { frameId: state.mainFrame, worldName: 'wecrawl' }, READ_GRACE)).executionContextId;
+        page = await evaluate(reading(isolated), READ_GRACE, contextId);
+        apart = isolated;
+        break;
+      } catch (e) {
+        if (state.failed) throw state.failed;
+        if (conn.closed) throw e;
+        readError = e; // a browser that cannot open such a world, or a page that moved during the read: once more, the plain way
+      }
     }
-    if (!page) page = await evaluate(`(${collectInPage.toString()})(${config.maxBytes})`, left(20000));
+    if (!page) throw readError;
     if (page.truncated) warnings.push('The page is very large; its HTML was cut at the size limit.');
+    if (page.frames) {
+      if (page.frames.cut) warnings.push('An embedded frame was very large; it was cut at the size limit.');
+      if (page.frames.foreign > 0) {
+        const hosts = page.frames.hosts.length ? `: ${page.frames.hosts.join(', ')}` : '';
+        warnings.push(`${page.frames.foreign} embedded ${page.frames.foreign === 1 ? 'frame' : 'frames'} from other sites ${page.frames.foreign === 1 ? 'was' : 'were'} not read${hosts} (read them by their own address)`);
+      }
+    }
     const out = {
       url: page.url && /^https?:/i.test(page.url) ? page.url : url,
       status: state.status || 200,
       headers: Object.fromEntries(Object.entries(state.headers).map(([k, v]) => [k.toLowerCase(), String(v)])),
       contentType: state.mime, html: page.html, title: page.title, warnings, browser: b.product,
       // true = the browser went through the whole page and marked everything it does not display
-      hiddenMarked: apart && !!page.marks && page.marks.complete === true && !page.truncated,
+      hiddenMarked: apart && !!page.marks && page.marks.complete === true && !page.truncated && !(page.frames && page.frames.complete === false),
     };
     if (page.marks) out.marks = { looked: page.marks.looked, marked: page.marks.marked, complete: page.marks.complete, ms: page.marks.ms };
     if (o.screenshot) {
@@ -845,6 +1255,7 @@ async function renderOn(b, url, o) {
   } finally {
     off();
     if (targetId && !conn.closed) conn.send('Target.closeTarget', { targetId }, undefined, 5000).catch(() => {});
+    if (contextId && !conn.closed) conn.send('Target.disposeBrowserContext', { browserContextId: contextId }, undefined, 5000).catch(() => {});
   }
 }
 

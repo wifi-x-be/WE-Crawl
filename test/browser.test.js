@@ -269,7 +269,7 @@ describe('mobile and screenshots', { skip: !INSTALLED && NO_BROWSER }, () => {
 
   it('introduces itself by name in the browser, as it does in a plain request, and hides "Headless"', async () => {
     const agent = /agent=(.*) width=/.exec((await read('/me', { render: 'always' })).markdown)[1];
-    assert.ok(agent.endsWith(` WECRAWL/${VERSION} (+https://github.com/wifi-x-be/wecrawl)`), agent);
+    assert.ok(agent.endsWith(` WECRAWL/${VERSION} (+https://github.com/wifi-x-be/WE-Crawl)`), agent);
     assert.doesNotMatch(agent, /Headless/);
     // What the site itself was told is the same signature.
     assert.ok(seenByTheSite.includes(agent), `the site saw: ${seenByTheSite.join(' | ')}`);
@@ -452,9 +452,9 @@ if (mode === 'finish') {
 }
 `;
 
-function child(mode, url) {
+function child(mode, url, env = {}) {
   const proc = spawn(process.execPath, ['--input-type=module', '-e', CHILD], {
-    env: { ...process.env, WC_MODE: mode, WC_URL: url, WC_INDEX: pathToFileURL(path.join(ROOT, 'src', 'index.js')).href },
+    env: { ...process.env, ...env, WC_MODE: mode, WC_URL: url, WC_INDEX: pathToFileURL(path.join(ROOT, 'src', 'index.js')).href },
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   const run = { proc, out: '', err: '' };
@@ -533,6 +533,87 @@ describe('when the program that uses the browser ends', { skip: !INSTALLED && NO
     } finally {
       for (const name of Object.values(decoys)) fs.rmSync(path.join(tmp, name), { recursive: true, force: true });
     }
+  });
+
+  // A browser that was still ending can write its state into the folder after it was removed: the folder comes back
+  // without its note, and no run claims it. Such folders piled up by the hundred on one machine.
+  it('removes a folder that no run owns once it has not changed for 10 minutes, unless a process was started with it', { timeout: 300000 }, async () => {
+    const tmp = os.tmpdir();
+    const random = () => `wecrawl-${Math.random().toString(36).slice(2, 8).padEnd(6, 'x')}`;
+    // Three folders without a note, made like a browser profile: quiet for two hours, just made, quiet but in use.
+    const decoys = { quiet: random(), fresh: random(), used: random() };
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    let holder = null;
+    try {
+      for (const name of Object.values(decoys)) {
+        const dir = path.join(tmp, name);
+        fs.mkdirSync(path.join(dir, 'Default'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'Local State'), '{}');
+        if (name === decoys.fresh) continue;
+        for (const entry of ['Default', 'Local State']) fs.utimesSync(path.join(dir, entry), twoHoursAgo, twoHoursAgo);
+        fs.utimesSync(dir, twoHoursAgo, twoHoursAgo);
+      }
+      // A process started with that folder, as a browser is; it only waits.
+      holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', '--', `--user-data-dir=${path.join(tmp, decoys.used)}`],
+        { stdio: 'ignore', windowsHide: true });
+      await new Promise((resolve, reject) => { holder.once('spawn', resolve); holder.once('error', reject); });
+      let holderEnded = false;
+      holder.once('exit', () => { holderEnded = true; });
+
+      const run = child('finish', `${site.base}/scripted`);
+      const end = await run.done;
+      assert.equal(end.code, 0, run.err);
+      assert.match(run.out, /^READ true \d+$/m);
+      assert.equal(await until(() => !fs.existsSync(path.join(tmp, decoys.quiet)), 30000), true, 'the folder nobody owns is still there');
+      assert.ok(fs.existsSync(path.join(tmp, decoys.fresh, 'Local State')), 'a folder that changed a moment ago is left alone');
+      assert.equal(holderEnded, false, 'the process that uses the folder ended before the check');
+      assert.ok(fs.existsSync(path.join(tmp, decoys.used, 'Local State')), 'a folder a running process was started with is left alone');
+    } finally {
+      if (holder) { try { holder.kill(); } catch { /* gone */ } }
+      for (const name of Object.values(decoys)) fs.rmSync(path.join(tmp, name), { recursive: true, force: true });
+    }
+  });
+});
+
+// Some machines start the browser a second time, detached, and the first copy quits at once: the pipe goes with
+// it, and the browser is reached on a loopback port instead. WECRAWL_BROWSER_TRANSPORT=port starts that way at
+// once, so that it is tested on every machine. That browser is not a child of the program: it must still go.
+const ON_PORT = { WECRAWL_BROWSER_TRANSPORT: 'port' };
+
+describe('a browser reached on its port, not on the pipe', { skip: !INSTALLED && NO_BROWSER }, () => {
+  it('reads a page built by its script, and the program ends by itself with no folder left', async () => {
+    const run = child('finish', `${site.base}/scripted`, ON_PORT);
+    const end = await run.done;
+    assert.equal(end.code, 0, run.err);
+    assert.match(run.out, /^READ true \d+$/m);
+    assert.equal(await until(() => ownedBy(run.proc.pid).length === 0, 30000), true, 'the temporary profile is still there');
+  });
+
+  it('removes the folder when the program calls exit() in the middle of a page', async () => {
+    const run = child('exit-busy', `${site.base}/live`, ON_PORT);
+    const end = await run.done;
+    assert.equal(end.code, 0, run.err);
+    assert.match(run.out, /EXITING/);
+    assert.equal(await until(() => ownedBy(run.proc.pid).length === 0, 60000), true, 'the temporary profile is still there');
+  });
+
+  it('stops the browser that outlived a killed program, and removes its folder, at the next start', { timeout: 300000 }, async () => {
+    const slow = child('busy', `${site.base}/live`, ON_PORT);
+    assert.equal(await until(() => ownedBy(slow.proc.pid).length === 1, 60000), true, 'the program never made its profile');
+    const leftover = ownedBy(slow.proc.pid)[0];
+    assert.equal(await until(() => fs.existsSync(path.join(leftover.folder, 'DevToolsActivePort')), 30000), true, 'the browser never said its port');
+    const note = JSON.parse(fs.readFileSync(path.join(leftover.folder, 'wecrawl-owner.json'), 'utf8'));
+    assert.equal(note.port, true, 'the note says the browser is reached on a port');
+    slow.proc.kill('SIGKILL');
+    await slow.done;
+    let removed = false;
+    for (const give_up = Date.now() + 120000; !removed && Date.now() < give_up;) {
+      const next = child('finish', `${site.base}/scripted`, ON_PORT);
+      const end = await next.done;
+      assert.equal(end.code, 0, next.err);
+      removed = await until(() => !fs.existsSync(leftover.folder), 8000);
+    }
+    assert.equal(removed, true, 'the profile of the killed program is still there');
   });
 });
 

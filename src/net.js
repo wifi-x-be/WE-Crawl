@@ -10,7 +10,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import zlib from 'node:zlib';
 import { WecrawlError } from './errors.js';
-import { textDecoder } from './charset.js';
+import { decodeHtmlBytes } from './charset.js';
 import { config, DEFAULT_UA, MOBILE_UA, ROBOTS_TOKEN } from './config.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -385,22 +385,9 @@ export function closeConnections() {
 // Fetch
 // ---------------------------------------------------------------------------------------------
 
-/** Decode a response body using, in order: BOM, HTTP charset, <meta charset>, UTF-8, Windows-1252. */
+/** Decode a response body: see charset.js for the order (byte-order mark, HTTP charset, <meta>, UTF-8, a guess). */
 export function decodeBody(buf, contentType = '') {
-  let charset = '';
-  if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) charset = 'utf-8';
-  else if (buf[0] === 0xff && buf[1] === 0xfe) charset = 'utf-16le';
-  else if (buf[0] === 0xfe && buf[1] === 0xff) charset = 'utf-16be';
-  if (!charset) charset = (/charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType) || [])[1] || '';
-  if (!charset) {
-    const head = buf.subarray(0, 4096).toString('latin1');
-    charset = (/<meta[^>]+charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head) || /<\?xml[^>]+encoding\s*=\s*["']([\w.:-]+)/i.exec(head) || [])[1] || '';
-  }
-  if (charset) {
-    try { return textDecoder(charset).decode(buf); } catch { /* unknown label: fall through */ }
-  }
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { /* not UTF-8 */ }
-  return textDecoder('windows-1252').decode(buf);
+  return decodeHtmlBytes(buf, contentType);
 }
 
 const HAS_ZSTD = typeof zlib.createZstdDecompress === 'function';
@@ -827,30 +814,60 @@ const closedSite = (reason) => ({ sitemaps: [], crawlDelay: null, ruleCount: 1, 
 const SAME_FATE = new Set(['blocked_private_address', 'host_not_allowed', 'dns_failed', 'tls_error', 'proxy_failed', 'invalid_argument']);
 const robotsCache = new Map(); // origin -> { t, ttl, promise }
 
+/** Waits of the robots.txt read, in ms. Exported so that tests can shorten them. */
+export const ROBOTS_TIMING = { firstTimeoutMs: 10000, retryDelayMs: 1500, retryTimeoutMs: 15000, maxRetryAfterMs: 5000 };
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A status the web does not have (666...): the site did not really answer, so there are no rules to read.
+const UNREADABLE = { sitemaps: [], crawlDelay: null, ruleCount: 0, unreadable: true, allowed: () => true };
+
 /**
- * Rules for a site, as RFC 9309 asks. No robots.txt (a 4xx answer): everything is allowed.
- * Site in trouble (5xx, 429) or robots.txt out of reach for now (connection reset, no answer in time):
- * everything is closed for a few minutes, then asked again. A site that cannot be reached at all
- * (connection refused, no route) gives that error, and nothing is kept.
+ * Rules for a site, as RFC 9309 asks. No robots.txt (a 4xx answer): everything is allowed. An answer that is
+ * not HTTP at all (a status outside 100-599) gives no rules to follow: everything is allowed, marked "unreadable".
+ * Site in trouble (5xx, 429) or robots.txt out of reach for now (connection reset, no answer in time): asked
+ * once more after a short wait; if that fails too, everything is closed for a few minutes, then asked again.
+ * A site that cannot be reached at all (connection refused, no route) gives that error, and nothing is kept.
+ * A failure never counts as permission.
  */
 export function getRobots(origin, opts = {}) {
   const key = (opts.insecure ? 'insecure ' : '') + origin;
   const hit = robotsCache.get(key);
   if (hit && Date.now() - hit.t < hit.ttl) return hit.promise;
   const entry = { t: Date.now(), ttl: 3600000, promise: null };
+  const ask = (timeout) => httpGet(origin + '/robots.txt', {
+    timeout, maxBytes: 1024 * 1024, truncate: true, accept: 'text/plain,*/*;q=0.5', insecure: !!opts.insecure,
+  });
   entry.promise = (async () => {
-    let res;
-    try {
-      res = await httpGet(origin + '/robots.txt', {
-        timeout: 10000, maxBytes: 1024 * 1024, truncate: true, accept: 'text/plain,*/*;q=0.5', insecure: !!opts.insecure,
-      });
-    } catch (e) {
-      if (e instanceof WecrawlError && (SAME_FATE.has(e.code) || unreachable.has(e))) throw e;
-      entry.ttl = 60000;
-      return closedSite(e instanceof WecrawlError && e.code === 'timeout' ? 'no answer in time' : 'the connection failed');
+    let res = null;
+    let fault = null; // why the last attempt failed: { reason, ttl, waitMs }
+    const judge = (r) => {
+      if ((r.status >= 500 && r.status <= 599) || r.status === 429) {
+        let waitMs = ROBOTS_TIMING.retryDelayMs;
+        if (r.status === 429) {
+          const seconds = Number(String(r.headers['retry-after'] || '').trim());
+          if (Number.isFinite(seconds) && String(r.headers['retry-after'] || '').trim() !== '') waitMs = Math.min(ROBOTS_TIMING.maxRetryAfterMs, Math.max(0, seconds * 1000));
+        }
+        return { reason: `HTTP ${r.status}`, ttl: 300000, waitMs };
+      }
+      return null;
+    };
+    const attempt = async (timeout) => {
+      try {
+        res = await ask(timeout);
+        fault = judge(res);
+      } catch (e) {
+        if (e instanceof WecrawlError && (SAME_FATE.has(e.code) || unreachable.has(e))) throw e;
+        res = null;
+        fault = { reason: e instanceof WecrawlError && e.code === 'timeout' ? 'no answer in time' : 'the connection failed', ttl: 60000, waitMs: ROBOTS_TIMING.retryDelayMs };
+      }
+    };
+    await attempt(ROBOTS_TIMING.firstTimeoutMs);
+    if (fault) {
+      await pause(fault.waitMs);
+      await attempt(ROBOTS_TIMING.retryTimeoutMs);
     }
+    if (fault) { entry.ttl = fault.ttl; return closedSite(fault.reason); }
+    if (res.status < 100 || res.status > 599) return UNREADABLE;
     if (res.status >= 200 && res.status < 300) return parseRobots(res.text());
-    if (res.status >= 500 || res.status === 429) { entry.ttl = 300000; return closedSite(`HTTP ${res.status}`); }
     return ALLOW_ALL;
   })();
   if (robotsCache.size > 500) robotsCache.clear();
@@ -862,14 +879,21 @@ export function getRobots(origin, opts = {}) {
 /**
  * Throw when the site's robots.txt asks automated readers to stay away from this URL (robots_disallowed),
  * or could not be read for now, so the site counts as closed for a few minutes (robots_unavailable).
- * @returns {Promise<'allowed'|'no_rules'|'ignored'>} allowed = the site has rules for WECRAWL and they let it in;
- *   no_rules = the site has no robots.txt, or nothing in it that applies; ignored = WECRAWL_IGNORE_ROBOTS is set
+ * opts.direct: the person asked for this very address. A robots.txt that does not answer (the site in trouble,
+ * no answer in time) then does not stop the reading: a person opening one page does not crawl, and the receipt
+ * says "unreachable". Rules that the site does serve are obeyed all the same. A crawl, a map or a search
+ * chooses its pages itself: for them the site stays closed until its robots.txt answers.
+ * @returns {Promise<'allowed'|'no_rules'|'ignored'|'unreadable'|'unreachable'>} unreadable = robots.txt answered with a status that is not HTTP: no rules to follow;
+ *   allowed = the site has rules for WECRAWL and they let it in;
+ *   no_rules = the site has no robots.txt, or nothing in it that applies; ignored = WECRAWL_IGNORE_ROBOTS is set;
+ *   unreachable = robots.txt did not answer, and the page was asked for directly (opts.direct)
  */
 export async function assertRobotsAllowed(url, opts = {}) {
   if (config.ignoreRobots) return 'ignored';
   const u = url instanceof URL ? url : normalizeUrl(url);
   const robots = await getRobots(u.origin, opts);
-  if (robots.allowed(u.pathname + u.search)) return robots.ruleCount ? 'allowed' : 'no_rules';
+  if (robots.allowed(u.pathname + u.search)) return robots.unreadable ? 'unreadable' : (robots.ruleCount ? 'allowed' : 'no_rules');
+  if (robots.unavailable && opts.direct) return 'unreachable';
   if (robots.unavailable) {
     throw new WecrawlError('robots_unavailable',
       `${u.host} did not serve its robots.txt (${robots.reason}), so WECRAWL treats the site as closed to automated readers for now. Try again in a few minutes.`);

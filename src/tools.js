@@ -4,13 +4,16 @@
 // WECRAWL - the six tools, defined once and served three ways: MCP (stdio), the local HTTP API
 // and the command line. Each tool has a JSON Schema for its arguments, a run() that returns
 // plain data, and a format() that turns that data into text an AI model reads easily.
-import { scrape, batchScrape, FORMATS } from './scrape.js';
+import { scrape, batchScrape, FORMATS, windowOf } from './scrape.js';
 import { search, SEARCH_ENGINES } from './search.js';
+import { SOURCE_NAMES } from './sources.js';
 import { mapSite, crawlSite } from './crawl.js';
 import { extract } from './data.js';
 import { WecrawlError } from './errors.js';
+import { estimateTokens, charsForTokens, latinChars } from './tokens.js';
+import { linkStyle, LINK_STYLES } from './compact.js';
 
-const TOTAL_BUDGET = 90000; // characters of text per answer, all pages together
+const TOTAL_BUDGET = 48000; // characters of text per answer, all pages together (max_tokens replaces it)
 const need = (args, name, type = 'string') => {
   const v = args ? args[name] : undefined;
   if (type === 'array' ? !Array.isArray(v) || !v.length : typeof v !== type || (type === 'string' && !v.trim())) {
@@ -26,61 +29,57 @@ const n = (x) => Number(x).toLocaleString('en-US');
 // The noun that goes with a count: "1 page", "0 pages", "3 pages".
 const noun = (count, one, many = `${one}s`) => (Number(count) === 1 ? one : many);
 
+// What the caller asked about the shape of the answer (max_tokens, links). It rides on the data without being part of
+// it: a symbol key is never serialised, so no field of the data changes.
+const ASKED = Symbol.for('wecrawl.asked');
+const askedOf = (r) => (r && r[ASKED]) || {};
+
 // ---------------------------------------------------------------------------------------------
 // Shared pieces of schema
 // ---------------------------------------------------------------------------------------------
 
 const P = {
-  url: { type: 'string', description: 'Address of the page (https:// is added when missing).' },
+  url: { type: 'string', description: 'Page address.' },
   formats: {
     type: 'array', items: { type: 'string', enum: FORMATS }, default: ['markdown'],
-    description: 'What to return. markdown (default), text (plain), html (cleaned), raw_html (as the site sent it), links, images, metadata, ' +
-      'outline (the headings of the page with the size of each section: ask for it alone before reading a long page), ' +
-      'hidden_text (what the shield set aside, to inspect), screenshot (PNG).',
+    description: 'outline: headings with section sizes.',
   },
-  only_main_content: { type: 'boolean', default: true, description: 'Drop navigation, cookie banners, sidebars and footers. Set false to get the whole page.' },
-  include_tags: { type: 'array', items: { type: 'string' }, maxItems: 30, description: 'Keep only the parts of the page that match these CSS selectors, e.g. ["article", "#prices"].' },
-  exclude_tags: { type: 'array', items: { type: 'string' }, maxItems: 30, description: 'Remove the parts of the page that match these CSS selectors, e.g. [".comments", "aside"].' },
+  only_main_content: { type: 'boolean', default: true, description: 'false = the whole page.' },
+  include_tags: { type: 'array', items: { type: 'string' }, maxItems: 30, description: 'CSS selectors to keep.' },
+  exclude_tags: { type: 'array', items: { type: 'string' }, maxItems: 30, description: 'CSS selectors to drop.' },
   query: {
     type: 'string',
-    description: 'A question or a few words. Instead of the whole page you get only the passages that match, best first, each with the ' +
-      'headings it sits under (plain text ranking, no AI model). Far cheaper on a long page. If nothing matches you get the outline.',
+    description: 'Words or a question: only the best matching passages.',
   },
-  query_many: {
-    type: 'string',
-    description: 'A question or a few words. Instead of whole pages you get, for each page, only the passages that match, best first, each ' +
-      'with the headings it sits under (plain text ranking, no AI model). A page where nothing matches says so and sends no text.',
-  },
-  max_passages: { type: 'integer', minimum: 1, maximum: 30, default: 8, description: 'With query: number of passages at most (per page).' },
-  shield: {
-    type: 'boolean', default: true,
-    description: 'Text that visitors of the page cannot see and that reads like orders to an AI is set aside and reported. Set false to switch this check off.',
-  },
-  render: {
-    type: 'string', enum: ['auto', 'always', 'never'], default: 'auto',
-    description: 'auto: plain request first, local browser only if the page needs JavaScript. always: use the browser. never: no browser.',
-  },
-  wait_for: { type: ['string', 'integer'], description: 'Before reading, wait for this CSS selector to appear, or for this many milliseconds. Uses the browser.' },
+  query_many: { type: 'string', description: 'Words or a question: only the matching passages.' },
+  max_passages: { type: 'integer', minimum: 1, maximum: 30, default: 8, description: 'With query, per page.' },
+  shield: { type: 'boolean', default: true, description: 'false = skip the hidden-text check.' },
+  render: { type: 'string', enum: ['auto', 'always', 'never'], default: 'auto', description: 'auto = browser only if needed.' },
+  wait_for: { type: ['string', 'integer'], description: 'CSS selector or ms to wait for.' },
   actions: {
     type: 'array', maxItems: 25,
-    description: 'Steps to perform in the page before reading it (uses the browser): click, type, press, scroll, wait.',
+    description: 'Browser steps run before reading.',
     items: {
       type: 'object', required: ['type'],
       properties: {
-        type: { type: 'string', enum: ['click', 'type', 'press', 'scroll', 'wait'] },
-        selector: { type: 'string', description: 'CSS selector of the element (click, type, scroll to it, wait for it).' },
-        text: { type: 'string', description: 'Text to type.' },
-        key: { type: 'string', description: 'Key to press: Enter, Tab, Escape, ArrowDown, PageDown, End...' },
-        direction: { type: 'string', enum: ['down', 'up', 'bottom', 'top'], description: 'Scroll direction.' },
-        amount: { type: 'integer', description: 'Scroll distance in pixels (default 800).' },
-        milliseconds: { type: 'integer', description: 'How long to wait.' },
+        type: { type: 'string', enum: ['click', 'type', 'press', 'scroll', 'scroll_until_stable', 'wait'] },
+        selector: { type: 'string' },
+        text: { type: 'string' },
+        key: { type: 'string' },
+        direction: { type: 'string', enum: ['down', 'up', 'bottom', 'top'] },
+        amount: { type: 'integer' },
+        milliseconds: { type: 'integer' },
+        max_steps: { type: 'integer', maximum: 30 },
       },
     },
   },
-  mobile: { type: 'boolean', default: false, description: 'Ask for the mobile version of the page.' },
-  max_age: { type: 'integer', minimum: 0, default: 3600, description: 'Accept a cached copy up to this many seconds old. 0 = always fetch again.' },
-  use_profile: { type: 'boolean', default: false, description: 'Read with the signed-in browser profile prepared with "wecrawl login" (pages behind a login the user owns).' },
-  timeout: { type: 'integer', minimum: 1000, maximum: 180000, default: 30000, description: 'Time limit for one page, in milliseconds.' },
+  mobile: { type: 'boolean', default: false, description: 'Mobile version.' },
+  max_age: { type: 'integer', minimum: 0, default: 3600, description: 'Seconds; 0 = refetch.' },
+  use_profile: { type: 'boolean', default: false, description: 'Signed-in profile ("wecrawl login").' },
+  timeout: { type: 'integer', minimum: 1000, maximum: 180000, default: 30000, description: 'ms per page.' },
+  max_tokens: { type: 'integer', minimum: 100, description: 'Token budget of the answer text.' },
+  links: { type: 'string', enum: LINK_STYLES, default: 'inline', description: 'refs: numbered, shorter. none: text only.' },
+  fallback: { type: 'string', enum: ['archive', 'none'], default: 'archive', description: 'If the live page fails: the dated Internet Archive copy, marked. none = never.' },
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -89,11 +88,20 @@ const P = {
 
 const ago = (s) => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 129600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`);
 
+// What robots.txt said, in the words of the receipt line.
+const ROBOTS_SAID = {
+  allowed: 'robots.txt allows it',
+  no_rules: 'no robots.txt rule applies',
+  ignored: 'robots.txt ignored (set by the user)',
+  unreadable: 'robots.txt gave no rules (its answer was not HTTP)',
+  unreachable: 'robots.txt did not answer (page asked for directly)',
+};
+
 /* The receipt in one line: when the page was read, the fingerprint of its text, what was checked. */
 function receiptLine(c) {
   const parts = [`read ${c.fetched_at}${c.age_seconds >= 5 ? ` (${ago(c.age_seconds)} ago)` : ''}`];
   if (c.fingerprint) parts.push(`fingerprint ${c.fingerprint.slice(0, 23)}`, `${n(c.characters)} ${noun(c.characters, 'character')}`);
-  if (c.robots) parts.push(c.robots === 'allowed' ? 'robots.txt allows it' : c.robots === 'no_rules' ? 'no robots.txt rule applies' : 'robots.txt ignored (set by the user)');
+  if (c.robots) parts.push(ROBOTS_SAID[c.robots] || `robots.txt: ${c.robots}`);
   const h = c.hidden_text;
   if (h && typeof h === 'object') {
     parts.push(h.set_aside ? `${n(h.set_aside)} hidden text${h.set_aside === 1 ? '' : 's'} set aside`
@@ -102,7 +110,29 @@ function receiptLine(c) {
   return `Receipt: ${parts.join('; ')}`;
 }
 
-function pageHeader(r) {
+/* The receipt of a later page of a batch or a crawl: date, method, a bit of the fingerprint. */
+function shortReceipt(c) {
+  const parts = [`read ${c.fetched_at}`];
+  if (c.method) parts.push(c.method);
+  if (c.fingerprint) parts.push(`fingerprint ${c.fingerprint.slice(0, 15)}`);
+  return `Receipt: ${parts.join('; ')}`;
+}
+
+const dayOf = (at) => (/^\d{4}-\d\d-\d\d/.test(String(at)) ? String(at).slice(0, 10) : String(at || 'an unknown date'));
+
+/* What is said when the text comes from the public web archive and not from the live page. */
+function archiveLine(r) {
+  const a = (r.receipt && r.receipt.archive) || {};
+  const live = a.live || {};
+  const answered = live.code && live.status ? `${live.code}, HTTP ${live.status}` : live.code || (live.status ? `HTTP ${live.status}` : 'with nothing readable');
+  return `Archived copy saved ${dayOf(a.captured_at)} by the Internet Archive; the live page answered ${answered}.${a.snapshot_url ? ` Snapshot: ${a.snapshot_url}` : ''}`;
+}
+
+/**
+ * The lines above a page. tokens: the size of the text sent, when known. short: the one-line receipt (later pages of a batch).
+ * The truth comes first: what the read really was (outcome, archive copy), then the receipt, then how to read on.
+ */
+function pageHeader(r, { tokens, short = false } = {}) {
   const lines = [`URL: ${r.url}`];
   if (r.requested_url) lines.push(`Asked for: ${r.requested_url}`);
   if (r.title) lines.push(`Title: ${r.title}`);
@@ -110,7 +140,12 @@ function pageHeader(r) {
   if (r.rendered) how.push('rendered with the local browser');
   if (r.cached) how.push('from cache');
   lines.push(`Status: ${how.join(', ')}`);
-  if (r.receipt) lines.push(receiptLine(r.receipt));
+  const o = r.outcome;
+  if (o && (o.code !== 'ok' || o.escalated)) {
+    lines.push(`Outcome: ${o.code}${o.reason ? ` - ${o.reason}` : ''}${o.escalated ? ' (read with the browser after the plain request came back empty)' : ''}`);
+  }
+  if ((r.receipt && r.receipt.archive) || (o && o.via === 'archive')) lines.push(archiveLine(r));
+  if (r.receipt) lines.push(short ? shortReceipt(r.receipt) : receiptLine(r.receipt));
   if (r.unchanged === true) lines.push('Unchanged: the text of this page still has the fingerprint you gave. Nothing is sent again.');
   else if (r.unchanged === false) lines.push('Changed: the text of this page no longer has the fingerprint you gave. Here it is.');
   if (r.sections) lines.push(`Section${r.sections.length === 1 ? '' : 's'}: ${r.sections.map((s) => `${s.index}. ${s.title}`).join('; ')}`);
@@ -122,8 +157,14 @@ function pageHeader(r) {
   if (r.truncated && r.next_start_index !== undefined) {
     lines.push(`Length: ${n(r.total_length)} ${noun(r.total_length, 'character')}; this is a part. Call again with ${r.sections ? 'the same section and ' : ''}start_index: ${r.next_start_index} for the rest.`);
   } else if (r.truncated) lines.push('Length: cut at max_length.');
+  if (tokens !== undefined) lines.push(`Size: ~${n(tokens)} tokens`);
   for (const w of r.warnings || []) lines.push(`Warning: ${w}`);
   return lines.join('\n');
+}
+
+/* The header of a page with its size line, which counts the text sent (header and body). */
+function headerWithSize(r, body, short) {
+  return pageHeader(r, { short, tokens: estimateTokens(`${pageHeader(r, { short })}\n\n---\n\n${body}`) });
 }
 
 /* The outline of a page: one line per heading, indented by level, with the size of the section it opens. */
@@ -135,12 +176,12 @@ function outlineText(outline) {
     outline.map((s) => `${'  '.repeat(Math.max(0, s.level - floor))}${s.index}. ${s.title} (${n(s.length)})`).join('\n');
 }
 
-function pageBody(r) {
+function pageBody(r, links = askedOf(r).links) {
   const parts = [];
   // An empty text: the page has none, or the reading started after its end (a warning says so).
   const empty = r.total_length ? '(nothing to read from this start_index)' : '(the page has no readable text)';
   if (r.outline !== undefined) parts.push(outlineText(r.outline));
-  if (r.markdown !== undefined) parts.push(r.markdown || empty);
+  if (r.markdown !== undefined) parts.push(r.markdown ? linkStyle(r.markdown, links) : empty);
   if (r.text !== undefined) parts.push(r.markdown !== undefined ? `## Plain text\n\n${r.text}` : (r.text || empty));
   if (r.html !== undefined) parts.push(`## HTML\n\n${fence(r.html, 'html')}`);
   if (r.raw_html !== undefined) parts.push(`## Raw HTML\n\n${fence(r.raw_html, 'html')}`);
@@ -159,22 +200,119 @@ function pageBody(r) {
   return parts.join('\n\n');
 }
 
-const formatPage = (r) => `${pageHeader(r)}\n\n---\n\n${pageBody(r)}`;
+function formatPage(r, opts = {}) {
+  const body = pageBody(r, opts.links ?? askedOf(r).links);
+  return `${headerWithSize(r, body)}\n\n---\n\n${body}`;
+}
 
-/* Several pages in one answer: share the budget so that one long page does not push the others out. */
-function formatPages(entries, intro) {
+/* Cut a body that has numbered references: the list at its end goes with it, so keep the entries the kept text uses. */
+function cutBody(body, keep) {
+  let cut = body.slice(0, keep).replace(/\s+\S*$/, '');
+  const list = new Map([...body.matchAll(/^\[(\d+)\]: (\S+)$/gm)].map((m) => [m[1], m[2]]));
+  if (list.size) {
+    const used = [...new Set([...cut.matchAll(/\]\[(\d+)\]/g)].map((m) => m[1]))].filter((k) => list.has(k));
+    cut = cut.replace(/(?:\n\[\d+\]: \S+)+$/g, '').trimEnd();
+    if (used.length) cut += `\n\n${used.map((k) => `[${k}]: ${list.get(k)}`).join('\n')}`;
+  }
+  return cut;
+}
+
+/**
+ * Several pages in one answer: share the budget so that one long page does not push the others out.
+ * The budget is TOTAL_BUDGET characters, or opts.maxTokens tokens for the whole answer. The first page shows its full
+ * receipt, the others one line.
+ */
+function formatPages(entries, intro, opts = {}) {
+  const links = opts.links ?? askedOf(opts.data).links;
+  const tokens = opts.maxTokens ?? askedOf(opts.data).maxTokens;
+  const byTokens = Number.isInteger(tokens) && tokens > 0;
   const out = [intro];
-  let left = TOTAL_BUDGET;
+  let left = byTokens ? Math.max(0, tokens - estimateTokens(intro)) : TOTAL_BUDGET;
+  let first = true;
+  let stop = false;
   entries.forEach((e, k) => {
+    if (stop) return;
     const head = `\n===== ${k + 1}/${entries.length} =====`;
     if (e.error) { out.push(`${head}\nURL: ${e.url}\nError: ${e.error.message}`); return; }
-    const share = Math.max(1500, Math.floor(left / (entries.length - k)));
-    let body = pageBody(e.result);
-    if (body.length > share) body = `${body.slice(0, share).replace(/\s+\S*$/, '')}\n\n[...cut here: ${n(body.length - share)} more ${noun(body.length - share, 'character')}. Read this page alone with wecrawl_scrape for all of it.]`;
-    left -= Math.min(body.length, share);
-    out.push(`${head}\n${pageHeader(e.result)}\n\n${body}`);
+    const remaining = entries.length - k;
+    let body = pageBody(e.result, links);
+    const short = !first;
+    first = false;
+    if (byTokens) {
+      const used = estimateTokens(pageHeader(e.result, { short })) + 14; // the header, its size line, the rule above it
+      const share = Math.floor(left / remaining);
+      if (share < used + 60) { // the budget cannot carry this page and the ones after it: say so, once
+        const more = entries.length - k;
+        out.push(`\n[${n(more)} more ${noun(more, 'page')} not shown: max_tokens ${n(tokens)} is too small for ${n(entries.length)} pages. Raise it, or read fewer pages.]`);
+        stop = true;
+        return;
+      }
+      const room = Math.max(40, share - used - 40); // 40: what the cut note takes
+      if (estimateTokens(body) > room) {
+        const more = estimateTokens(body) - room;
+        // Cut, then measure again: the reference list the kept text uses comes back after the cut and takes room too.
+        let keep = charsForTokens(room, body);
+        let cut = cutBody(body, keep);
+        for (let g = 0; g < 10 && estimateTokens(cut) > room && keep > 40; g++) {
+          keep = Math.max(40, Math.floor(keep * Math.max(0.3, Math.min(0.9, room / estimateTokens(cut)))));
+          cut = cutBody(body, keep);
+        }
+        body = `${cut}\n\n[...cut here: ~${n(more)} more ${noun(more, 'token')}. Read this page alone with wecrawl_scrape for all of it.]`;
+      }
+      left -= used + estimateTokens(body);
+    } else {
+      const share = Math.max(1500, Math.floor(left / remaining));
+      if (body.length > share) body = `${cutBody(body, share)}\n\n[...cut here: ${n(body.length - share)} more ${noun(body.length - share, 'character')}. Read this page alone with wecrawl_scrape for all of it.]`;
+      left -= Math.min(body.length, share);
+    }
+    out.push(`${head}\n${headerWithSize(e.result, body, short)}\n\n${body}`);
   });
   return out.join('\n');
+}
+
+/**
+ * Fit the text of a scrape result in a budget of n tokens. A text that is more than 5% over is cut where the script mix
+ * says it fits, and the window fields keep the continuation exact: next_start_index is where the cut text ends.
+ * (The default window, 3.7 characters a token, already fits Latin text: this is for CJK, Cyrillic and the like.)
+ */
+export function fitTokens(r, budget, startIndex = 0, links = 'inline') {
+  if (!r || typeof r !== 'object') return r;
+  const over = (text) => estimateTokens(text) > budget * 1.05;
+  // The text as it will be sent: with numbered references the list at its end counts too.
+  const sent = (text) => (links === 'refs' ? linkStyle(text, 'refs') : text);
+  if (r.passages && r.markdown !== undefined) {
+    const build = (list) => list.map((p) => `[Passage ${p.rank}${p.heading ? `, under "${p.heading}"` : ''}, at start_index ${p.start_index}]\n\n${p.text}`).join('\n\n---\n\n');
+    if (!over(r.markdown)) return r;
+    const all = r.passages.length;
+    let kept = r.passages.map((p) => ({ ...p }));
+    while (kept.length > 1 && over(build(kept))) kept.pop();
+    if (over(build(kept))) {
+      const p = kept[0];
+      const room = charsForTokens(budget, p.text) - 80; // the passage's own title line
+      kept[0] = { ...p, text: windowOf(p.text, 0, Math.max(100, room)).text };
+    }
+    r.passages = kept;
+    r.markdown = build(kept);
+    r.warnings = [...(r.warnings || []), `max_tokens ${n(budget)}: ${kept.length} of the ${all} matching ${noun(all, 'passage')} fit.`];
+    if (r.text !== undefined) r.text = windowOf(r.text, 0, charsForTokens(budget, r.text)).text;
+    return r;
+  }
+  for (const field of ['markdown', 'text']) {
+    const text = r[field];
+    if (typeof text !== 'string' || !over(field === 'markdown' ? sent(text) : text)) continue;
+    if (field === 'text' && typeof r.markdown === 'string') { r.text = windowOf(text, 0, charsForTokens(budget, text)).text; continue; }
+    let w = windowOf(text, 0, charsForTokens(budget, text));
+    if (field === 'markdown' && links === 'refs') {
+      for (let k = 0; k < 12 && over(sent(w.text)); k++) {
+        const ratio = Math.min(0.9, (budget * 1.0) / estimateTokens(sent(w.text)));
+        w = windowOf(text, 0, Math.max(200, Math.floor(w.text.length * ratio)));
+      }
+    }
+    r[field] = w.text;
+    r.truncated = true;
+    r.next_start_index = Math.min(startIndex, r.total_length ?? startIndex) + (w.truncated ? w.next : w.text.length);
+  }
+  return r;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -185,34 +323,32 @@ export const TOOLS = [
   {
     name: 'wecrawl_scrape',
     title: 'Read a web page',
-    description: 'Read one web page and return it as clean Markdown, ready for a language model. Handles JavaScript-heavy pages ' +
-      '(rendered with the browser already installed on this machine), PDF files, RSS/Atom feeds and JSON. Navigation, cookie banners ' +
-      'and footers are removed by default. Use it whenever you have an address and need what is on it. Long pages come in parts: ' +
-      'pass start_index to continue. To spend less on a long page: ask for formats ["outline"] first and then read one section, or pass ' +
-      'query to get only the passages that answer a question. Every answer carries a receipt (when and how the page was read, the ' +
-      'fingerprint of its text): pass that fingerprint back as known_fingerprint to learn whether the page changed without receiving ' +
-      'it again. Text that visitors cannot see and that reads like orders to an AI is set aside and reported. ' +
-      'Free and local: no account, no key, no quota.',
+    description: 'Read one web page as clean Markdown (JavaScript pages, PDF, RSS and JSON too). Long pages come in parts (start_index). ' +
+      'To spend less: formats ["outline"] then one section, query for only the matching passages, or max_tokens. ' +
+      'The answer states its outcome (empty or thin pages are flagged) and carries a receipt: pass its fingerprint as known_fingerprint to learn whether the page changed. ' +
+      'Hidden text written as orders to an AI is set aside.',
     inputSchema: {
       type: 'object', required: ['url'], additionalProperties: false,
       properties: {
         url: P.url, formats: P.formats, only_main_content: P.only_main_content, include_tags: P.include_tags, exclude_tags: P.exclude_tags,
         render: P.render, wait_for: P.wait_for, actions: P.actions,
         mobile: P.mobile,
-        max_length: { type: 'integer', minimum: 0, default: 40000, description: 'Characters returned per call (0 = no limit). The answer says how to get the next part. With query: size of all the passages together (default 6000).' },
-        start_index: { type: 'integer', minimum: 0, default: 0, description: 'Where to start in the page text, to read a long page in several calls.' },
+        max_length: { type: 'integer', minimum: 0, default: 40000, description: 'Characters per call, 0 = all. With query: 6000.' },
+        start_index: { type: 'integer', minimum: 0, default: 0, description: 'Where to read on.' },
         section: {
           type: 'array', items: { type: 'string' }, maxItems: 20,
-          description: 'Read only these sections: numbers or titles taken from the outline (formats ["outline"]), e.g. ["3"] or ["Installation"]. A section comes with its sub-sections.',
+          description: 'Numbers or titles from the outline.',
         },
         query: P.query, max_passages: P.max_passages,
+        max_tokens: P.max_tokens, links: P.links,
         known_fingerprint: {
           type: 'string',
-          description: 'The fingerprint from the receipt of an earlier read of this page ("sha256:..."). The page is read again; if its text is the same, the answer says so and sends nothing.',
+          description: 'Fingerprint from an earlier read.',
         },
         shield: P.shield,
         max_age: P.max_age, use_profile: P.use_profile,
-        full_page: { type: 'boolean', default: false, description: 'With the screenshot format: capture the whole page instead of the visible part.' },
+        full_page: { type: 'boolean', default: false, description: 'Whole-page screenshot.' },
+        fallback: P.fallback,
         timeout: P.timeout,
       },
     },
@@ -233,7 +369,7 @@ export const TOOLS = [
     description: 'Search the web and get titles, addresses and snippets. No account or key: it asks public search engines the way a ' +
       'browser would and falls back from one to the next. Set scrape_results to also read the top results in the same call: of each ' +
       'page you get the passages that match your query, not its first lines, with the receipt of the read. Use it to find pages when ' +
-      'you do not have an address yet.',
+      'you do not have an address yet. Papers, packages, repositories, entities and discussions also come typed from public APIs.',
     inputSchema: {
       type: 'object', required: ['query'], additionalProperties: false,
       properties: {
@@ -244,6 +380,7 @@ export const TOOLS = [
         language: { type: 'string', description: 'Two-letter language code, e.g. "fr", "en", "nl".' },
         time_range: { type: 'string', enum: ['day', 'week', 'month', 'year'], description: 'Only results from the last day, week, month or year.' },
         site: { type: 'string', description: 'Only results from this domain, e.g. "example.com".' },
+        sources: { type: ['string', 'array'], items: { type: 'string' }, default: 'auto', description: `auto, web, or names: ${SOURCE_NAMES.join(', ')}.` },
         scrape_results: { type: 'integer', minimum: 0, maximum: 5, default: 0, description: 'Also read this many of the top results and return their Markdown.' },
         focus: {
           type: 'boolean', default: true,
@@ -259,7 +396,9 @@ export const TOOLS = [
       const lines = [`Search: "${r.query}" - ${r.results.length} result${r.results.length === 1 ? '' : 's'} (${r.engine}${r.cached ? ', from cache' : ''})`];
       for (const w of r.warnings || []) lines.push(`Note: ${w}`);
       for (const x of r.results) {
-        lines.push('', `${x.position}. ${x.title}`, `   ${x.url}`);
+        const tag = x.source ? `  [${[x.source, x.kind, x.date].filter(Boolean).join(' \u00B7 ')}]` : '';
+        lines.push('', `${x.position}. ${x.title}${tag}`, `   ${x.url}`);
+        if (x.authors) lines.push(`   by ${x.authors.join(', ')}`);
         if (x.snippet) lines.push(`   ${x.snippet}`);
       }
       const read = r.results.filter((x) => x.markdown !== undefined || x.error);
@@ -285,16 +424,15 @@ export const TOOLS = [
   {
     name: 'wecrawl_map',
     title: 'List the pages of a site',
-    description: 'List the addresses of a website without reading the pages: links of the starting page, then the site\'s sitemaps. ' +
-      'Fast. Use it to discover what a site contains or to find the right page before reading it; filter with search.',
+    description: 'List the addresses of a site without reading pages: its links, then its sitemaps. Fast.',
     inputSchema: {
       type: 'object', required: ['url'], additionalProperties: false,
       properties: {
         url: P.url,
-        limit: { type: 'integer', minimum: 1, maximum: 5000, default: 200, description: 'Number of addresses returned.' },
-        search: { type: 'string', description: 'Keep only addresses whose URL or link text contains all these words, e.g. "pricing" or "blog 2026".' },
-        include_subdomains: { type: 'boolean', default: false, description: 'Also list addresses on subdomains of the site.' },
-        sitemap: { type: 'string', enum: ['include', 'only', 'skip'], default: 'include', description: 'Use the sitemaps as well as the page links, only the sitemaps, or not at all.' },
+        limit: { type: 'integer', minimum: 1, maximum: 5000, default: 200, description: 'Addresses at most.' },
+        search: { type: 'string', description: 'Words the address or text has.' },
+        include_subdomains: { type: 'boolean', default: false, description: 'Subdomains too.' },
+        sitemap: { type: 'string', enum: ['include', 'only', 'skip'], default: 'include', description: 'Use the sitemaps too, only them, or not.' },
       },
     },
     async run(args) {
@@ -312,24 +450,22 @@ export const TOOLS = [
   {
     name: 'wecrawl_crawl',
     title: 'Read a whole site section',
-    description: 'Walk a website from a starting address, following its links, and return the content of every page read as Markdown. ' +
-      'Polite by default: obeys robots.txt, pauses between requests, stops at max_pages. By default it stays under the starting ' +
-      'address (start at https://site/docs/ to read the docs only). Use it for documentation, a blog, a product catalogue. Pass query ' +
-      'to get, of every page, only the passages that answer a question. Each page comes with the receipt of its read. For one ' +
-      'page use wecrawl_scrape; to only list addresses use wecrawl_map.',
+    description: 'Follow a site\'s links from a starting address and return each page as Markdown. Polite: obeys robots.txt, pauses, stays under the starting path. ' +
+      'query keeps the matching passages; max_tokens budgets the whole answer.',
     inputSchema: {
       type: 'object', required: ['url'], additionalProperties: false,
       properties: {
         url: P.url,
-        max_pages: { type: 'integer', minimum: 1, maximum: 200, default: 10, description: 'Stop after reading this many pages.' },
-        max_depth: { type: 'integer', minimum: 0, maximum: 20, default: 3, description: 'How many links away from the starting page to go.' },
-        scope: { type: 'string', enum: ['path', 'site', 'domain'], default: 'path', description: 'path: only addresses under the starting one. site: the whole host. domain: the host and its subdomains.' },
-        include: { type: 'array', items: { type: 'string' }, description: 'Only follow addresses whose path matches one of these patterns (regular expressions, e.g. "^/blog/").' },
-        exclude: { type: 'array', items: { type: 'string' }, description: 'Never follow addresses whose path matches one of these patterns.' },
+        max_pages: { type: 'integer', minimum: 1, maximum: 200, default: 10, description: 'Pages at most.' },
+        max_depth: { type: 'integer', minimum: 0, maximum: 20, default: 3, description: 'Links from the start.' },
+        scope: { type: 'string', enum: ['path', 'site', 'domain'], default: 'path', description: 'path, site (the host) or domain (with subdomains).' },
+        include: { type: 'array', items: { type: 'string' }, description: 'Path regexes to follow.' },
+        exclude: { type: 'array', items: { type: 'string' }, description: 'Path regexes to skip.' },
         only_main_content: P.only_main_content, include_tags: P.include_tags, exclude_tags: P.exclude_tags, render: P.render,
-        max_length: { type: 'integer', minimum: 0, default: 5000, description: 'Characters kept per page (0 = no limit). With query: size of the passages kept per page (default 3000).' },
+        max_tokens: P.max_tokens, links: P.links,
+        max_length: { type: 'integer', minimum: 0, default: 5000, description: 'Characters per page, 0 = all.' },
         query: P.query_many, max_passages: P.max_passages, shield: P.shield,
-        time_budget: { type: 'integer', minimum: 5, maximum: 3600, default: 120, description: 'Stop after this many seconds and return what was read.' },
+        time_budget: { type: 'integer', minimum: 5, maximum: 3600, default: 120, description: 'Seconds at most.' },
         max_age: P.max_age,
       },
     },
@@ -345,26 +481,27 @@ export const TOOLS = [
       let intro = `Crawl of ${r.url}: ${s.pages} page${s.pages === 1 ? '' : 's'} read in ${s.seconds} s${notes.length ? ` (${notes.join('; ')})` : ''}`;
       for (const w of r.warnings || []) intro += `\nWarning: ${w}`;
       for (const e of (r.errors || []).slice(0, 10)) intro += `\nFailed: ${e.url} - ${e.error.message}`;
-      return { text: formatPages(r.pages.map((p) => ({ url: p.url, result: p })), intro) };
+      return { text: formatPages(r.pages.map((p) => ({ url: p.url, result: p })), intro, { data: r }) };
     },
   },
   {
     name: 'wecrawl_batch_scrape',
     title: 'Read several pages',
-    description: 'Read several addresses in one call and return each as Markdown. Faster than calling wecrawl_scrape repeatedly. ' +
-      'A page that fails does not stop the others: each entry carries its own content or its own error.',
+    description: 'Read several addresses in one call, each as Markdown. A page that fails does not stop the others.',
     inputSchema: {
       type: 'object', required: ['urls'], additionalProperties: false,
       properties: {
-        urls: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 20, description: 'Addresses to read (20 at most).' },
+        urls: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 20, description: 'Addresses, 20 at most.' },
         formats: P.formats, only_main_content: P.only_main_content, include_tags: P.include_tags, exclude_tags: P.exclude_tags,
         render: P.render, mobile: P.mobile,
-        max_length: { type: 'integer', minimum: 0, default: 8000, description: 'Characters kept per page (0 = no limit). With query: size of the passages kept per page (default 3000).' },
+        max_tokens: P.max_tokens, links: P.links,
+        max_length: { type: 'integer', minimum: 0, default: 8000, description: 'Characters per page, 0 = all.' },
         query: P.query_many, max_passages: P.max_passages, shield: P.shield,
+        fallback: P.fallback,
         max_age: P.max_age,
       },
     },
-    async run(args) {
+    async run(args, hooks) {
       const urls = need(args, 'urls', 'array');
       if (urls.length > 20) throw new WecrawlError('invalid_argument', 'At most 20 addresses per call.');
       const { urls: _, section, sections, known_fingerprint: __, ...rest } = args; // one section list, one fingerprint: they belong to one page
@@ -372,39 +509,37 @@ export const TOOLS = [
         throw new WecrawlError('invalid_argument', 'Screenshots are not available in a batch; use wecrawl_scrape for each page.');
       }
       // Among several pages, one where the query matches nothing says so in a line: its outline would only be noise.
-      const results = await batchScrape(urls, { max_length: rest.query ? 3000 : 8000, ...rest, no_match: 'nothing' });
+      const results = await batchScrape(urls, { max_length: rest.query ? 3000 : 8000, ...rest, no_match: 'nothing' }, 3, hooks);
       return { total: results.length, ok: results.filter((x) => x.ok).length, results };
     },
     format(r) {
       return { text: formatPages(r.results.map((x) => (x.ok ? { url: x.url, result: x.result } : { url: x.url, error: x.error })),
-        `${r.ok} of ${r.total} ${noun(r.total, 'page')} read`) };
+        `${r.ok} of ${r.total} ${noun(r.total, 'page')} read`, { data: r }) };
     },
   },
   {
     name: 'wecrawl_extract',
     title: 'Extract structured data from a page',
     // Phone numbers are read from tel: links only (src/extract.js), never guessed from the text: the description says so.
-    description: 'Get structured data out of a page as JSON, without any AI model: what the page declares - metadata, JSON-LD such as ' +
-      'products, articles, events; tables; headings; e-mail addresses and phone numbers (from tel: links) - plus any fields you ask for ' +
-      'with CSS selectors. Ideal for prices, lists, tables and contact details, at a fraction of the tokens of the full page. Text that ' +
-      'visitors cannot see and that reads like orders to an AI is taken out before anything is read, and reported.',
+    description: 'Structured data from a page, no AI model: JSON-LD, metadata, tables, headings, e-mails, phones, the page\'s own app data (state), ' +
+      'microdata, listing cards (records), CSS-selector fields. Give a JSON schema and it is filled from these: you get data, missing and ' +
+      'fill_brief (passages to read for the gaps). Hidden text that reads like orders to an AI is removed and reported.',
     inputSchema: {
       type: 'object', required: ['url'], additionalProperties: false,
       properties: {
         url: P.url,
+        // The depth is the one src/data.js reads (readFields: depth < 3).
         fields: {
           type: 'object',
-          // The depth is the one src/data.js reads (readFields: depth < 3).
-          description: 'Fields to read, by CSS selector. Value forms: "h1" (text of the first match), "a.more@href" (an attribute; ' +
-            'also @html, @markdown), or an object { "selector": ".product", "all": true, "fields": { "name": "h2", "price": ".price", ' +
-            '"link": "a@href" } } to get one record per match ("limit" caps the list; without "all" or "limit" you get the first match only). ' +
-            'A record can hold records of its own: at most 3 levels of nested "fields" below this one.',
-          additionalProperties: true,
+          description: 'CSS selectors: { "name": "h1", "link": "a@href" (or @html, @markdown), "items": { "selector": ".card", "all": true, "limit": 20, "fields": { ... } } }. Nested 3 levels at most.',
+        },
+        schema: {
+          type: 'object',
+          description: 'JSON schema to fill: object, array, string, number, integer, boolean, enum, format (date, date-time, uri, email), required, description.',
         },
         include: {
-          type: 'array', items: { type: 'string', enum: ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones', 'images', 'links'] },
-          default: ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones'],
-          description: 'Which declared parts to return. Pass [] to get only your fields.',
+          type: 'array', items: { type: 'string', enum: ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones', 'images', 'links', 'state', 'microdata', 'records'] },
+          description: 'Parts to return (default: metadata, json_ld, headings, tables, emails, phones; none with fields or schema).',
         },
         shield: P.shield,
         render: P.render, wait_for: P.wait_for, actions: P.actions, mobile: P.mobile, max_age: P.max_age, use_profile: P.use_profile, timeout: P.timeout,
@@ -414,7 +549,7 @@ export const TOOLS = [
       return extract(need(args, 'url'), args);
     },
     format(r) {
-      let json = JSON.stringify(r, null, 2);
+      let json = JSON.stringify(r); // compact: indentation is tokens the reader pays for
       if (json.length > TOTAL_BUDGET) json = `${json.slice(0, TOTAL_BUDGET)}\n...cut: the data is larger than one answer. Narrow it with include or fields.`;
       return { text: json };
     },
@@ -564,33 +699,101 @@ export function checkArguments(tool, args) {
   return out;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Which tools are on: WECRAWL_TOOLS
+// ---------------------------------------------------------------------------------------------
+
+const SHORT = new Map([['scrape', 'wecrawl_scrape'], ['search', 'wecrawl_search'], ['map', 'wecrawl_map'], ['crawl', 'wecrawl_crawl'],
+  ['batch', 'wecrawl_batch_scrape'], ['batch_scrape', 'wecrawl_batch_scrape'], ['extract', 'wecrawl_extract']]);
+const LITE = ['wecrawl_scrape', 'wecrawl_search', 'wecrawl_map'];
+
+/**
+ * Read a WECRAWL_TOOLS value: a comma list of tool names (full or short), or "lite" (scrape, search, map).
+ * @returns {{names: Set<string> | null, unknown: string[]}} names is null when every tool is on
+ */
+export function parseToolList(value) {
+  const words = String(value ?? '').toLowerCase().split(/[\s,;]+/).filter(Boolean);
+  if (!words.length) return { names: null, unknown: [] };
+  const names = new Set();
+  const unknown = [];
+  for (const w of words) {
+    if (w === 'lite') LITE.forEach((x) => names.add(x));
+    else if (w === 'all' || w === '*') TOOLS.forEach((t) => names.add(t.name));
+    else if (SHORT.has(w)) names.add(SHORT.get(w));
+    else if (TOOLS.some((t) => t.name === w)) names.add(w);
+    else unknown.push(w);
+  }
+  return names.size ? { names, unknown } : { names: null, unknown }; // nothing valid left: every tool stays on
+}
+
+/** The tools that are on (all of them unless WECRAWL_TOOLS says otherwise). */
+export function enabledTools(env = process.env) {
+  const { names } = parseToolList(env.WECRAWL_TOOLS);
+  return names ? TOOLS.filter((t) => names.has(t.name)) : TOOLS;
+}
+
+/** What to say once at start about a WECRAWL_TOOLS value: the names it does not know. */
+export function toolListWarnings(env = process.env) {
+  const { names, unknown } = parseToolList(env.WECRAWL_TOOLS);
+  const out = unknown.map((w) => `WECRAWL_TOOLS: unknown tool "${w.slice(0, 40)}" ignored. Known: scrape, search, map, crawl, batch, extract, lite.`);
+  if (!names && unknown.length) out.push('WECRAWL_TOOLS: no known tool in the list, so all the tools stay on.');
+  return out;
+}
+
+/** A tool that is turned off by WECRAWL_TOOLS is refused, with the ones that are on. */
+export function assertEnabled(name, env = process.env) {
+  const on = enabledTools(env);
+  if (!on.some((t) => t.name === name)) {
+    throw new WecrawlError('invalid_argument', `The tool "${name}" is turned off here (WECRAWL_TOOLS). Enabled: ${on.map((t) => t.name).join(', ')}.`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The tool lists
+// ---------------------------------------------------------------------------------------------
+
+// scrape and extract can click and type in a page (actions, use_profile): they are not read-only. The others only read.
+const ACTS = new Set(['wecrawl_scrape', 'wecrawl_extract']);
+
 /** Tool list in the shape MCP expects. */
 export function mcpTools() {
-  return TOOLS.map((t) => ({
+  return enabledTools().map((t) => ({
     name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-    annotations: { title: t.title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    annotations: { readOnlyHint: !ACTS.has(t.name), destructiveHint: false, idempotentHint: !ACTS.has(t.name), openWorldHint: true },
   }));
 }
 
 /** Tool list in the OpenAI "function calling" shape, accepted by most other model APIs and frameworks. */
 export function openAiTools() {
-  return TOOLS.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
+  return enabledTools().map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
 }
 
 /** Tool list in the "input_schema" shape (name, description, input_schema). */
 export function inputSchemaTools() {
-  return TOOLS.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+  return enabledTools().map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+}
+
+/** The reason a scrape result is an error for an agent (an empty page), or null. Pure: the result is read, nothing else. */
+export function emptyPageOf(name, data) {
+  if (name !== 'wecrawl_scrape' || !data || !data.outcome || data.outcome.code !== 'empty') return null;
+  return data.outcome.reason || 'The page has no readable text.';
 }
 
 /**
  * Run a tool by name. Returns { data, text, images } - never throws for a tool-level problem
  * that the caller should read (those come back as a WecrawlError to be shown to the model).
+ * max_tokens and links shape the text sent and never the data: they are taken out of the arguments here.
  */
 export async function callTool(name, args = {}, hooks = {}) {
   const tool = toolByName(name);
   if (!tool) throw new WecrawlError('invalid_argument', `Unknown tool "${name}". Available: ${TOOLS.map((t) => t.name).join(', ')}.`);
   if (args === null || typeof args !== 'object' || Array.isArray(args)) throw new WecrawlError('invalid_argument', 'Tool arguments must be an object.');
-  const data = await tool.run(checkArguments(tool, args), hooks);
+  const { max_tokens: maxTokens, links, ...given } = checkArguments(tool, args);
+  const run = { ...given };
+  if (maxTokens && name === 'wecrawl_scrape' && run.max_length == null) run.max_length = latinChars(maxTokens);
+  const data = await tool.run(run, hooks);
+  if (maxTokens && name === 'wecrawl_scrape') fitTokens(data, maxTokens, run.start_index || 0, links || 'inline');
+  if ((maxTokens || links) && data && typeof data === 'object') Object.defineProperty(data, ASKED, { value: { maxTokens, links }, enumerable: false });
   const { text, images = [] } = tool.format(data);
   return { data, text, images };
 }

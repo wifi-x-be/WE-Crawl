@@ -110,6 +110,7 @@ describe('the receipt of a page, field by field', () => {
       last_modified: MODIFIED,
       etag: ETAG,
       hidden_text: { hidden_blocks_checked: 0, set_aside: 0 },
+      extraction: 'semantic',
     });
     assert.equal(page.markdown, articleMarkdown(site.base));
     assert.match(at, ISO_SECONDS);
@@ -436,7 +437,9 @@ describe('the receipt of the other tools', () => {
     const { text } = await callTool('wecrawl_crawl', { url: `${site.base}/c/`, max_pages: 5, delay_ms: 0, max_age: 0 });
     const lines = text.split('\n').filter((l) => l.startsWith('Receipt: '));
     assert.equal(lines.length, 3);
-    assert.ok(lines.every((l) => /^Receipt: read \S+; fingerprint sha256:[0-9a-f]{16}; \d+ characters; robots\.txt allows it; 0 hidden blocks checked, nothing set aside$/.test(l)));
+    // The first page shows its whole receipt, the others one line: date, method, a bit of the fingerprint.
+    assert.match(lines[0], /^Receipt: read \S+; fingerprint sha256:[0-9a-f]{16}; \d+ characters; robots\.txt allows it; 0 hidden blocks checked, nothing set aside$/);
+    assert.ok(lines.slice(1).every((l) => /^Receipt: read \S+; request; fingerprint sha256:[0-9a-f]{8}$/.test(l)), lines.join('\n'));
   });
 
   it('comes with each page that was read in a batch, and not with one that failed', async () => {

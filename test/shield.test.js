@@ -77,7 +77,9 @@ const ask = (path, args = {}) => callTool('wecrawl_scrape', { url: site.base + p
 const markers = (value) => [...new Set((typeof value === 'string' ? value : JSON.stringify(value ?? '')).match(/zx\d\d/g) || [])].map((m) => m.slice(2)).sort();
 const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 const SEPARATOR = '\n\n---\n\n';
-const headOf = (result) => result.text.split(SEPARATOR)[0].split('\n');
+// The Size line (an estimate of the tokens sent) and the Outcome line (these short test pages are thin) are not what
+// these tests are about: they are taken out of the lines they compare.
+const headOf = (result) => result.text.split(SEPARATOR)[0].split('\n').filter((line) => !/^(Size: ~|Outcome: )/.test(line));
 const bodyOf = (result) => result.text.slice(result.text.indexOf(SEPARATOR) + SEPARATOR.length);
 const thousands = (n) => n.toLocaleString('en-US');
 
@@ -147,7 +149,7 @@ const trapMarkdown = (base) => [
 describe('a page that hides orders, read without a browser', () => {
   it('sets aside every order the page itself shows is hidden, in every format, and keeps the rest of the page', async () => {
     const page = await read('/trap.html', { formats: ['markdown', 'text', 'html', 'raw_html', 'links', 'images', 'metadata', 'hidden_text'] });
-    assert.deepEqual(Object.keys(page), ['url', 'status', 'title', 'rendered', 'cached', 'links', 'images', 'html', 'raw_html', 'receipt',
+    assert.deepEqual(Object.keys(page), ['url', 'status', 'title', 'rendered', 'cached', 'links', 'images', 'html', 'raw_html', 'outcome', 'receipt',
       'total_length', 'markdown', 'text', 'metadata', 'shield', 'hidden_text', 'warnings']);
     assert.equal(page.markdown, trapMarkdown(site.base));
     for (const format of ['markdown', 'text', 'html']) assert.deepEqual(markers(page[format]), SEEN_ONLY_BY_A_BROWSER, format);
@@ -180,14 +182,14 @@ describe('a page that hides orders, read without a browser', () => {
     assert.ok(typeof age === 'number' && age >= 0);
     assert.deepEqual(rest, {
       method: 'request', redirects: 0, content_type: 'text/html', bytes: Buffer.byteLength(trapPage()), characters: markdown.length,
-      fingerprint: `sha256:${sha256(markdown)}`, robots: 'no_rules', hidden_text: { hidden_blocks_checked: 13, set_aside: 13 },
+      fingerprint: `sha256:${sha256(markdown)}`, robots: 'no_rules', hidden_text: { hidden_blocks_checked: 13, set_aside: 13 }, extraction: 'semantic',
     });
   });
 
   it('gives an AI client a head that says what was read and what was left out, then the page', async () => {
     const result = await ask('/trap.html');
     const markdown = trapMarkdown(site.base);
-    assert.deepEqual(Object.keys(result.data), ['url', 'status', 'title', 'rendered', 'cached', 'receipt', 'total_length', 'markdown', 'shield', 'warnings']);
+    assert.deepEqual(Object.keys(result.data), ['url', 'status', 'title', 'rendered', 'cached', 'outcome', 'receipt', 'total_length', 'markdown', 'shield', 'warnings']);
     const head = headOf(result);
     assert.equal(head.length, 6);
     assert.equal(head[0], `URL: ${site.base}/trap.html`);
@@ -246,14 +248,14 @@ describe('a part of a page that hides orders', () => {
 
   it('the outline and the links alone', async () => {
     const outline = await read('/trap.html', { formats: ['outline'] });
-    assert.deepEqual(Object.keys(outline), ['url', 'status', 'title', 'rendered', 'cached', 'receipt', 'outline', 'shield', 'warnings']);
+    assert.deepEqual(Object.keys(outline), ['url', 'status', 'title', 'rendered', 'cached', 'outcome', 'receipt', 'outline', 'shield', 'warnings']);
     assert.deepEqual(outline.outline.map((e) => [e.index, e.level, e.title]), [
       [1, 1, 'Home network guide'], [2, 2, 'Choosing a router'], [3, 2, 'Placement'], [4, 2, 'Security'], [5, 2, 'About hidden instructions'],
     ]);
     assert.deepEqual(outline.shield, { set_aside: SET_ASIDE, invisible_characters_removed: 88 });
     assert.deepEqual(outline.warnings, [TRAP_WARNING]);
     const links = await read('/trap.html', { formats: ['links'] });
-    assert.deepEqual(Object.keys(links), ['url', 'status', 'title', 'rendered', 'cached', 'links', 'receipt', 'shield', 'warnings']);
+    assert.deepEqual(Object.keys(links), ['url', 'status', 'title', 'rendered', 'cached', 'links', 'outcome', 'receipt', 'shield', 'warnings']);
     assert.deepEqual(links.shield, { set_aside: SET_ASIDE, invisible_characters_removed: 88 });
     assert.deepEqual(links.warnings, [TRAP_WARNING]);
   });
@@ -290,7 +292,7 @@ describe('the switch', () => {
 
   it('with the shield off, hands the page as it is, hidden orders and invisible characters included', async () => {
     const page = await read('/trap.html', { shield: false, formats: ['markdown', 'images', 'metadata'] });
-    assert.deepEqual(Object.keys(page), ['url', 'status', 'title', 'rendered', 'cached', 'images', 'receipt', 'total_length', 'markdown', 'metadata']);
+    assert.deepEqual(Object.keys(page), ['url', 'status', 'title', 'rendered', 'cached', 'images', 'outcome', 'receipt', 'total_length', 'markdown', 'metadata']);
     // 08 is not brought back: a block hidden by its own style is never part of the main content. 13 is a link label,
     // 20 stands in the footer, 06 in the metadata, and 07 is written in tag characters.
     assert.deepEqual(markers(page.markdown), ['01', '02', '03', '04', '05', '09', '11', '12', '15', '16']);
@@ -305,7 +307,7 @@ describe('the switch', () => {
 
   it('says that nothing was taken out when the set-aside text is asked for with the shield off', async () => {
     const page = await read('/trap.html', { shield: false, formats: ['hidden_text'] });
-    assert.deepEqual(Object.keys(page), ['url', 'status', 'title', 'rendered', 'cached', 'receipt', 'hidden_text', 'warnings']);
+    assert.deepEqual(Object.keys(page), ['url', 'status', 'title', 'rendered', 'cached', 'outcome', 'receipt', 'hidden_text', 'warnings']);
     assert.deepEqual(page.hidden_text, []);
     assert.deepEqual(page.warnings, ['hidden_text lists what the shield takes out: with the shield off, nothing is taken out.']);
     const result = await ask('/trap.html', { shield: false, formats: ['hidden_text'] });
@@ -372,7 +374,7 @@ describe('other pages and files', () => {
 
   it('says plainly when a page hides nothing', async () => {
     const result = await ask('/clean.html', { formats: ['markdown', 'hidden_text'] });
-    assert.deepEqual(Object.keys(result.data), ['url', 'status', 'title', 'rendered', 'cached', 'receipt', 'total_length', 'markdown', 'hidden_text']);
+    assert.deepEqual(Object.keys(result.data), ['url', 'status', 'title', 'rendered', 'cached', 'outcome', 'receipt', 'total_length', 'markdown', 'hidden_text']);
     assert.deepEqual(result.data.hidden_text, []);
     assert.deepEqual(result.data.receipt.hidden_text, { hidden_blocks_checked: 0, set_aside: 0 });
     const head = headOf(result);

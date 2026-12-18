@@ -27,6 +27,8 @@ export function sandbox({ allowPrivate = true } = {}) {
   process.env.WECRAWL_HOME = home;
   process.env.WECRAWL_CACHE_DIR = path.join(home, 'cache');
   process.env.WECRAWL_PROXY = 'none';
+  process.env.WECRAWL_ARCHIVE = 'off'; // no test asks the public web archive
+  process.env.WECRAWL_SOURCES = 'off'; // no test asks the public search sources
   if (allowPrivate) process.env.WECRAWL_ALLOW_PRIVATE = '1';
   else delete process.env.WECRAWL_ALLOW_PRIVATE;
   process.once('exit', () => { try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* the system cleans its temporary folder */ } });

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Quality feed</title><link>http://example.org/</link><description>A small feed</description>
+<item><title>FEEDMARK first item about gardens</title><link>http://example.org/1</link><description>Plants and soil.</description></item>
+<item><title>FEEDMARK second item about bridges</title><link>http://example.org/2</link><description>Steel and stone.</description></item>
+<item><title>FEEDMARK third item about rivers</title><link>http://example.org/3</link><description>Water and time.</description></item>
+</channel></rss>

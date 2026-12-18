@@ -144,7 +144,7 @@ describe('which parts of the page come back', () => {
   it('refuses a part that does not exist before asking the site anything', async () => {
     const before = site.hits.length;
     const error = await refused(extract(url('/never-asked.html'), { render: 'never', include: ['metadata', 'prices'] }), 'invalid_argument', /Unknown part "prices"/);
-    assert.match(error.message, /Use: metadata, json_ld, headings, tables, emails, phones, images, links\./);
+    assert.match(error.message, /Use: metadata, json_ld, headings, tables, emails, phones, images, links, state, microdata, records\./);
     assert.equal(site.hits.length, before);
     assert.ok(!site.hits.includes('/never-asked.html'));
   });
@@ -819,7 +819,7 @@ describe('the shield on what a page declares about itself', () => {
 
   it('points out the values asked for, headings and table cells that read like orders, with their place, and keeps them', async () => {
     const body = `<h2>${ORDER}</h2><table><tr><td>${ORDER}</td><td>x</td></tr><tr><td>1</td><td>2</td></tr></table><p class="f">${ORDER}</p>`;
-    const out = await readData(html('<title>Shop</title>', body), { fields: { f: '.f' } });
+    const out = await readData(html('<title>Shop</title>', body), { fields: { f: '.f' }, include: ['headings', 'tables'] });
     const seen = (where) => ({ where, kinds: ['override'], excerpt: ORDER });
     assert.deepEqual(out.shield, { in_plain_sight: [seen('fields.f'), seen('headings[0].text'), seen('tables[0].rows[0][0]')] });
     assert.equal(out.fields.f, ORDER);
@@ -903,7 +903,7 @@ describe('the tool an AI client calls (wecrawl_extract)', () => {
     const result = await callTool('wecrawl_extract', { url: url('/rich.html'), render: 'never', include: ['metadata', 'emails'], fields: { first: 'h1' } });
     assert.deepEqual(Object.keys(result), ['data', 'text', 'images']);
     assert.deepEqual(result.images, []);
-    assert.equal(result.text, JSON.stringify(result.data, null, 2));
+    assert.equal(result.text, JSON.stringify(result.data), 'compact JSON: the indentation is tokens the reader pays for');
     assert.deepEqual(result.data.fields, { first: 'Lamps' });
     assert.deepEqual(result.data.emails, ['info@shop.example', 'sales@shop.example']);
     assert.deepEqual(JSON.parse(result.text), JSON.parse(JSON.stringify(result.data)));
@@ -919,14 +919,14 @@ describe('the tool an AI client calls (wecrawl_extract)', () => {
     const result = await callTool('wecrawl_extract', { url: url('/long-headings.html'), render: 'never', include: ['headings'] });
     const note = '\n...cut: the data is larger than one answer. Narrow it with include or fields.';
     assert.equal(result.data.headings.length, 300);
-    assert.equal(result.text.length, 90000 + note.length);
+    assert.equal(result.text.length, 48000 + note.length);
     assert.ok(result.text.endsWith(note));
-    assert.ok(result.text.startsWith('{\n  "url": '));
+    assert.ok(result.text.startsWith('{"url":'), 'compact: no indentation');
   });
 
   it('does not cut a text that fits', async () => {
     const result = await callTool('wecrawl_extract', { url: url('/rich.html'), render: 'never' });
-    assert.ok(result.text.length < 90000);
+    assert.ok(result.text.length < 48000);
     assert.ok(!result.text.includes('...cut'));
   });
 
@@ -944,7 +944,7 @@ describe('the tool an AI client calls (wecrawl_extract)', () => {
   it('refuses an unknown part or a bad field with a message that says what to do, before asking the site', async () => {
     const path = '/never-asked-by-the-tool.html';
     pages.set(path, html('<title>Never</title>'));
-    await refused(callTool('wecrawl_extract', { url: url(path), include: ['nope'] }), 'invalid_argument', /(?:Unknown part "nope"\. Use|include\[0\] must be one of): metadata, json_ld, headings, tables, emails, phones, images, links\./);
+    await refused(callTool('wecrawl_extract', { url: url(path), include: ['nope'] }), 'invalid_argument', /(?:Unknown part "nope"\. Use|include\[0\] must be one of): metadata, json_ld, headings, tables, emails, phones, images, links, state, microdata, records\./);
     await refused(callTool('wecrawl_extract', { url: url(path), fields: { a: 'li[' } }), 'invalid_argument', /Field "a": cannot read the selector/);
     await refused(callTool('wecrawl_extract', { url: url(path), fields: 'h1' }), 'invalid_argument', /fields must be an object/);
     assert.ok(!site.hits.includes(path));
@@ -954,8 +954,8 @@ describe('the tool an AI client calls (wecrawl_extract)', () => {
     const tool = lib.TOOLS.find((t) => t.name === 'wecrawl_extract');
     assert.deepEqual(tool.inputSchema.required, ['url']);
     assert.equal(tool.inputSchema.additionalProperties, false);
-    assert.deepEqual(tool.inputSchema.properties.include.items.enum, ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones', 'images', 'links']);
-    assert.deepEqual(tool.inputSchema.properties.include.default, ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones']);
-    for (const name of ['url', 'fields', 'include', 'shield', 'render', 'wait_for', 'actions', 'mobile', 'max_age', 'use_profile', 'timeout']) assert.ok(name in tool.inputSchema.properties, name);
+    assert.deepEqual(tool.inputSchema.properties.include.items.enum, ['metadata', 'json_ld', 'headings', 'tables', 'emails', 'phones', 'images', 'links', 'state', 'microdata', 'records']);
+    assert.match(tool.inputSchema.properties.include.description, /default: metadata, json_ld, headings, tables, emails, phones; none with fields or schema/);
+    for (const name of ['url', 'fields', 'schema', 'include', 'shield', 'render', 'wait_for', 'actions', 'mobile', 'max_age', 'use_profile', 'timeout']) assert.ok(name in tool.inputSchema.properties, name);
   });
 });
