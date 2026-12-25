@@ -4,7 +4,9 @@
 // WECRAWL - command line. `wecrawl --help` lists everything.
 import fs from 'node:fs';
 import path from 'node:path';
-import { callTool, mcpTools, openAiTools, inputSchemaTools } from '../src/tools.js';
+import { crawlToFolder } from '../src/save.js';
+import { archiveBusy } from '../src/archive.js';
+import { callTool, changesText, mcpTools, openAiTools, inputSchemaTools } from '../src/tools.js';
 import { serveMcp } from '../src/mcp.js';
 import { portNumber, serveHttp } from '../src/server.js';
 import { closeBrowsers, browserInfo, findBrowser, openLoginWindow } from '../src/browser.js';
@@ -12,6 +14,7 @@ import { clearCache } from '../src/cache.js';
 import { describeError, WecrawlError } from '../src/errors.js';
 import { config, VERSION } from '../src/config.js';
 import { proxyInUse } from '../src/net.js';
+import { setupCommand } from '../src/setup.js';
 
 const HELP = `WECRAWL ${VERSION} - the web, readable by your AI. Free, local, by WIFI-X.
 
@@ -22,10 +25,12 @@ Usage
   wecrawl map <url> [options]         list the addresses of a site
   wecrawl crawl <url> [options]       read a site section, page by page
   wecrawl extract <url> [options]     structured data as JSON
+  wecrawl watch <url> [options]       what changed on a page since the last look
   wecrawl mcp                         start the MCP server (for any MCP client: VS Code, Cursor...)
   wecrawl serve [--port 3777]         start the local HTTP API
   wecrawl login <url>                 sign in to a site once, in WECRAWL's own browser profile
   wecrawl doctor                      check that everything works on this machine
+  wecrawl setup [program...]          add WECRAWL to the AI programs on this computer (shows first, then asks)
   wecrawl tools [--openai|--input-schema]  print the tool definitions as JSON
   wecrawl cache clear                 empty the cache
 
@@ -39,7 +44,8 @@ Common options
   --version, -v        print the version
 
 scrape
-  --format <list>      markdown,text,html,raw_html,links,images,metadata,outline,hidden_text (default markdown)
+  --format <list>      markdown,text,html,raw_html,links,images,metadata,outline,hidden_text,
+                       network (the JSON data the page loads), changes (since the last look); default markdown
   --full               keep the whole page (navigation, footer...)
   --render <mode>      auto | always | never
   --wait-for <x>       CSS selector, or milliseconds, to wait for before reading
@@ -83,7 +89,10 @@ crawl
   --include-tag <css>  --exclude-tag <css>   keep or remove parts of every page (repeatable)
   --max-tokens <n>  --links <inline|refs|none>   budget and link style of the whole answer
   --time-budget <s>    stop after this many seconds and give what was read (default 120)
-  --out <folder>       save one Markdown file per page
+  --concurrency <n>    pages read at the same time, 1 to 8 (default 2; 1 when the site asks for a pause)
+  --delay-ms <ms>      pause between two page starts (default 250, less with more readers; never below what the site asks)
+  --out <folder>       save one Markdown file per page, as it is read (up to 5000 pages, no time limit unless given)
+  --resume             with --out: continue a crawl that was stopped, or go further with a higher --max-pages
 
 extract
   --field name=selector   (repeatable; "a.more@href" reads an attribute)
@@ -93,15 +102,31 @@ mcp, serve
   --log                one line per request on the error output (same as WECRAWL_LOG=1). The MCP server is
                        silent without it; "serve" writes these lines by itself when started in a terminal.
 
+watch
+  --every <time>       keep looking, every 10m, 2h, 1d... (at least 1m); without it, look once
+  --include-tag <css>  watch only the parts that match, a price for instance (repeatable; also --exclude-tag)
+  --exit-code          leave with code 10 when the page changed, for a script
+
 serve
   --port <n>           the port to listen on, 0 to 65535 (default WECRAWL_PORT, then 3777; 0 = any free port)
   --host <address>     the address to listen on (default 127.0.0.1); any but 127.0.0.1, localhost, ::1 needs WECRAWL_API_KEY
+
+setup
+  Adds one entry named "wecrawl" to the MCP settings of the AI programs found here, and touches nothing else in them.
+  It shows what it is about to write and asks before writing; a copy of every file is kept next to it first.
+  wecrawl setup cursor gemini   only these, also when they were not found (claude-desktop, claude-code, cursor,
+                       copilot (VS Code), gemini, codex, devin)
+  --dry-run            show what would be written, and stop there
+  --yes                write without asking (needed when there is no terminal to ask in)
+  --remove             take the entry out again
+  --local              start this copy of WECRAWL instead of fetching the published one with npx
+  --force              replace an entry named "wecrawl" that someone changed by hand
 
 Settings are environment variables (WECRAWL_BROWSER_PATH, WECRAWL_CACHE_TTL, WECRAWL_SEARXNG_URL...):
 see the README. Home page: https://github.com/wifi-x-be/WE-Crawl`;
 
 const BOOLEAN = new Set(['json', 'fresh', 'full', 'mobile', 'profile', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
-  'outline', 'hidden-text', 'no-shield', 'no-archive', 'whole', 'log']);
+  'outline', 'hidden-text', 'no-shield', 'no-archive', 'whole', 'log', 'resume', 'exit-code', 'dry-run', 'yes', 'remove', 'local', 'force']);
 const REPEATABLE = new Set(['include', 'exclude', 'field', 'section', 'include-tag', 'exclude-tag']);
 
 function parseArgs(argv) {
@@ -137,6 +162,13 @@ const num = (v, name) => {
 // --max-age is in milliseconds, like --timeout and --wait-for; the tools count max_age in seconds.
 // Rounded down, so that a copy is never older than asked.
 const maxAge = (flags) => { const ms = num(flags['max-age'], 'max-age'); return ms === undefined ? undefined : Math.floor(ms / 1000); };
+/** 10m, 2h, 1d, 90 (seconds): milliseconds, one minute at least and one week at most. */
+const durationOf = (v) => {
+  const m = /^(\d+(?:\.\d+)?)\s*(s|m|min|h|d)?$/i.exec(String(v).trim());
+  const ms = m ? Number(m[1]) * { s: 1000, m: 60000, min: 60000, h: 3600000, d: 86400000 }[(m[2] || 's').toLowerCase()] : NaN;
+  if (!(ms >= 60000 && ms <= 7 * 86400000)) throw new WecrawlError('invalid_argument', '--every takes a time between 1m and 7d, such as 10m, 2h or 1d.');
+  return ms;
+};
 const list = (v) => (v === undefined ? undefined : String(v).split(',').map((s) => s.trim()).filter(Boolean));
 const drop = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
@@ -147,12 +179,6 @@ function write(flags, text) {
     process.stderr.write(`Saved to ${path.resolve(flags.out)}\n`);
   } else process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
 }
-
-const slug = (url, k) => {
-  let name = '';
-  try { const u = new URL(url); name = `${u.hostname}${u.pathname}`.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase(); } catch { /* keep the number only */ }
-  return `${String(k + 1).padStart(3, '0')}-${name.slice(0, 80) || 'page'}.md`;
-};
 
 async function run(name, args, flags) {
   const { data, text } = await callTool(name, drop(args));
@@ -216,6 +242,8 @@ async function main() {
     }
     case 'doctor':
       return doctor();
+    case 'setup':
+      return setupCommand({ names: rest.slice(1), flags, write: (text) => write(flags, text) });
     case 'tools':
       process.stdout.write(`${JSON.stringify(flags.openai ? openAiTools() : flags['input-schema'] ? inputSchemaTools() : mcpTools(), null, 2)}\n`);
       return 0;
@@ -278,18 +306,45 @@ async function main() {
         query: flags.query, max_passages: num(flags.passages, 'passages'), shield: flags['no-shield'] ? false : undefined,
         max_length: num(flags['max-length'], 'max-length') ?? (folder || flags.out ? 0 : undefined),
         max_tokens: num(flags['max-tokens'], 'max-tokens'), links: flags.links, time_budget: num(flags['time-budget'], 'time-budget'),
+        concurrency: num(flags.concurrency, 'concurrency'), delay_ms: num(flags['delay-ms'], 'delay-ms'),
         max_age: maxAge(flags) });
+      if (flags.resume && !folder) throw new WecrawlError('invalid_argument', '--resume goes with --out <folder>: the folder of the crawl to continue.');
       if (!folder) { await run('wecrawl_crawl', args, flags); return 0; }
-      const { data } = await callTool('wecrawl_crawl', args, { onPage: (k, total, url) => process.stderr.write(`  ${k}/${total} ${url}\n`) });
-      fs.mkdirSync(folder, { recursive: true });
-      const index = data.pages.map((p, k) => {
-        const file = slug(p.url, k);
-        fs.writeFileSync(path.join(folder, file), `<!-- ${p.url} -->\n\n${p.markdown || p.text || ''}\n`);
-        return { file, url: p.url, title: p.title };
-      });
-      fs.writeFileSync(path.join(folder, 'index.json'), JSON.stringify({ url: data.url, stats: data.stats, pages: index, errors: data.errors || [] }, null, 2));
-      process.stderr.write(`${index.length} page(s) saved to ${path.resolve(folder)}\n`);
+      await crawlToFolder(args, folder, { resume: !!flags.resume });
       return 0;
+    }
+    case 'watch': {
+      if (!target) throw new WecrawlError('invalid_argument', 'Usage: wecrawl watch <url> [--every 1h]');
+      const every = flags.every === undefined ? 0 : durationOf(flags.every);
+      const look = async () => {
+        const { data } = await callTool('wecrawl_scrape', drop({ url: target, formats: ['changes'], only_main_content: flags.full ? false : undefined, render: flags.render,
+          wait_for: flags['wait-for'] === undefined ? undefined : (/^\d+$/.test(flags['wait-for']) ? Number(flags['wait-for']) : flags['wait-for']),
+          include_tags: flags['include-tag'], exclude_tags: flags['exclude-tag'], use_profile: flags.profile || undefined, timeout: num(flags.timeout, 'timeout'), fallback: 'none' }));
+        for (const w of data.warnings || []) process.stderr.write(`Warning: ${w}\n`);
+        const c = data.changes || {};
+        const said = flags.json ? JSON.stringify({ url: data.url, title: data.title, checked_at: new Date().toISOString(), ...c }) : `${data.title || data.url}\n\n${changesText(c).replace(/^## Changes\n\n/, '')}\n`;
+        return { said, status: c.status };
+      };
+      if (!every) {
+        const { said, status } = await look();
+        write(flags, said);
+        return flags['exit-code'] && status === 'changed' ? 10 : 0;
+      }
+      let stopped = null;
+      const stop = new Promise((resolve) => { stopped = resolve; });
+      process.once('SIGINT', () => stopped(true));
+      process.once('SIGTERM', () => stopped(true));
+      process.stderr.write(`Watching ${target} every ${flags.every}. Ctrl+C to stop.\n`);
+      for (;;) {
+        try {
+          const { said, status } = await look();
+          if (status !== 'same') process.stdout.write(flags.json ? `${said}\n` : `[${new Date().toLocaleString()}] ${said}\n`);
+        } catch (e) { process.stderr.write(`[${new Date().toLocaleString()}] ${describeError(e).message}\n`); } // a site that is down is looked at again next time
+        let timer;
+        const over = await Promise.race([stop, new Promise((resolve) => { timer = setTimeout(() => resolve(false), every); })]);
+        clearTimeout(timer);
+        if (over) return 0;
+      }
     }
     case 'extract': {
       if (!target) throw new WecrawlError('invalid_argument', 'Usage: wecrawl extract <url> [--field name=selector]');
@@ -322,3 +377,5 @@ try { code = await main(); } catch (e) {
 }
 await closeBrowsers().catch(() => {});
 process.exitCode = code;
+// A copy that was looked for in the archive while the live page was being read, and is not needed: do not wait for it.
+if (archiveBusy()) process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));

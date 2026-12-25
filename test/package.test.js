@@ -162,7 +162,7 @@ describe('what the library offers', () => {
   it('exports lists and a version string where there are lists and a string', () => {
     for (const name of ARRAYS) assert.ok(Array.isArray(lib[name]) && lib[name].length > 0, name);
     for (const name of STRINGS) assert.match(lib[name], /^\d+\.\d+\.\d+$/);
-    assert.deepEqual(lib.FORMATS, ['markdown', 'text', 'html', 'raw_html', 'links', 'images', 'metadata', 'outline', 'hidden_text', 'screenshot']);
+    assert.deepEqual(lib.FORMATS, ['markdown', 'text', 'html', 'raw_html', 'links', 'images', 'metadata', 'outline', 'hidden_text', 'screenshot', 'network', 'changes']);
     assert.deepEqual(lib.SEARCH_ENGINES, ['auto', 'duckduckgo', 'bing', 'startpage', 'searxng', 'brave']);
   });
 

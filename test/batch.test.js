@@ -98,7 +98,7 @@ describe('reading several addresses', () => {
 
   it('refuses an unknown format before reading anything', async () => {
     const n = hits.length;
-    await refused(batch([`${base}/status`], { formats: ['pdf'] }), 'invalid_argument', /^Unknown format "pdf"\. Use: markdown, text, html, raw_html, links, images, metadata, outline, hidden_text, screenshot\.$/);
+    await refused(batch([`${base}/status`], { formats: ['pdf'] }), 'invalid_argument', /^Unknown format "pdf"\. Use: markdown, text, html, raw_html, links, images, metadata, outline, hidden_text, screenshot, network, changes\.$/);
     assert.equal(hits.length, n);
   });
 

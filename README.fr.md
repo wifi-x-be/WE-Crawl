@@ -77,7 +77,7 @@ wecrawl doctor
 
 ## Ce qu'il fait
 
-En plus de transformer n'importe quelle page en Markdown propre, quatre choses pensées pour les agents IA.
+En plus de transformer n'importe quelle page en Markdown propre, six choses pensées pour les agents IA.
 
 ### Le sommaire d'abord
 
@@ -107,6 +107,23 @@ wecrawl scrape https://example.com --hidden-text
 ```
 
 <img src="assets/demo-hidden.png" alt="WE-CRAWL qui signale un texte caché ressemblant à des ordres pour une IA, sur une page de test locale" width="100%">
+
+### Un site entier dans un dossier
+
+Chaque page est écrite dès qu'elle est lue, jusqu'à 5 000 pages. Arrêté en route ? La même commande avec `--resume` reprend où elle en était.
+
+```bash
+wecrawl crawl https://docs.python.org/3/tutorial/ --max-pages 500 --out python-docs
+wecrawl crawl https://docs.python.org/3/tutorial/ --max-pages 500 --out python-docs --resume
+```
+
+### Ce qui a changé
+
+`wecrawl watch` donne les lignes ajoutées ou retirées depuis la dernière visite. Désigne une partie de la page pour suivre un prix ou une date.
+
+```bash
+wecrawl watch https://example.com/plans --include-tag ".price" --every 2h
+```
 
 ### Un reçu sur chaque page
 
@@ -140,6 +157,18 @@ Avec `--json`, le même reçu arrive sous forme de données (raccourci ici) :
 
 ---
 
+## Nouveau dans la 2.1
+
+- **Les documents se lisent comme les pages.** Word, Excel, PowerPoint et OpenDocument sortent en Markdown, avec leurs titres, leurs listes et leurs tableaux. Des PDF qui perdaient une lettre sur deux sont lus en entier.
+- **Un site entier, en plusieurs fois s'il le faut.** `crawl --out` écrit chaque page dès qu'elle est lue, `--resume` continue après une coupure.
+- **Ce qui a changé.** `wecrawl watch` donne les lignes ajoutées et retirées depuis la dernière visite.
+- **Les données derrière la page.** Le format `network` donne le JSON que la page demande à ses serveurs.
+- **Branché en une commande.** `wecrawl setup` ajoute WE-CRAWL à tes programmes d'IA, après te l'avoir montré. Un programme écrit pour l'API `/v2` courante peut appeler `wecrawl serve`.
+
+Ce que la 2.1 ne change pas : elle lit à peu près autant de pages web que la 2.0. Un site qui refuse les robots reste refusé, un document scanné (une image) n'est pas lu, et les fichiers Office d'avant 2007 (.doc, .xls, .ppt) non plus.
+
+---
+
 ## Nouveau dans la 2.0
 
 - **Lit plus de pages.** Une page qui revient vide est relue dans le navigateur. Le navigateur attend le texte qui arrive tard, fait défiler les listes sans fin, ouvre les blocs fermés, lit les cadres, et attend une vérification « Just a moment... » qui se lève toute seule (il n'en résout jamais). Quand la page en ligne ne se lit pas du tout, tu reçois la copie datée d'Internet Archive, bien signalée (`fallback: "none"` pour rester sur la page en ligne).
@@ -163,9 +192,10 @@ Ton agent IA reçoit six outils via MCP. La ligne de commande en couvre cinq.
 | `wecrawl_map` | Liste les adresses d'un site. | `wecrawl map <url>` |
 | `wecrawl_crawl` | Parcourt une section d'un site, page par page. | `wecrawl crawl <url> --max-pages 50` |
 | `wecrawl_batch_scrape` | Lit plusieurs pages en un seul appel. | MCP, API HTTP et bibliothèque seulement |
+| `wecrawl_scrape` avec `changes` | Dit ce qui a changé sur une page depuis la dernière visite. | `wecrawl watch <url> --every 2h` |
 | `wecrawl_extract` | Extrait les champs que tu nommes, en JSON. | `wecrawl extract <url> --field titre=h1 --field lien=a.more@href` |
 
-Les fichiers PDF sont lus comme du texte. `wecrawl --help` liste toutes les options.
+Les fichiers PDF, Word, Excel, PowerPoint et OpenDocument sont lus aussi. `wecrawl --help` liste toutes les options.
 
 ---
 
@@ -183,6 +213,16 @@ WE-CRAWL parle MCP en stdio. Ajoute cette entrée dans les réglages MCP de ton 
   }
 }
 ```
+
+Ou laisse WE-CRAWL l'écrire pour toi (sans rien installer : `npx -y github:wifi-x-be/WE-Crawl setup`) :
+
+```bash
+wecrawl setup            # montre ce qu'il va écrire, puis demande
+wecrawl setup --dry-run  # le montre, n'écrit rien
+wecrawl setup --remove   # retire l'entrée
+```
+
+Il sait où Claude Desktop, Cursor, Copilot (VS Code), Gemini CLI, Codex et Devin rangent leurs réglages MCP. Il ajoute la seule entrée `wecrawl` et laisse toutes les autres lignes du fichier comme elles étaient ; une copie de chaque fichier est gardée à côté avant. Un fichier qu'il ne peut pas lire avec certitude (avec des commentaires, par exemple) n'est pas modifié : il montre les lignes à ajouter. Pour Claude Code, il donne la commande à lancer. Dans un script, où il n'y a personne à qui demander, ajoute `--yes`.
 
 Fonctionne avec Claude et d'autres agents IA.
 
@@ -203,7 +243,17 @@ curl -X POST http://127.0.0.1:3777/v1/scrape \
   -d '{"url": "https://en.wikipedia.org/wiki/Web_scraping", "formats": ["outline"]}'
 ```
 
-Points d'accès : `POST /v1/scrape`, `/v1/search`, `/v1/map`, `/v1/crawl`, `/v1/batch`, `/v1/extract`, et `GET /v1/tools`. Le corps est la liste des arguments de l'outil, en JSON (leurs noms sont dans `wecrawl tools`). La réponse est `{"success": true, "data": {...}, "text": "..."}`, ou `{"success": false, "error": {...}}`. Pour écouter sur une autre adresse, il faut définir `WECRAWL_API_KEY` ; les clients envoient alors `Authorization: Bearer <clé>`.
+Points d'accès : `POST /v1/scrape`, `/v1/search`, `/v1/map`, `/v1/crawl`, `/v1/batch`, `/v1/extract`, et `GET /v1/tools`. Le corps est la liste des arguments de l'outil, en JSON (leurs noms sont dans `wecrawl tools`). La réponse est `{"success": true, "data": {...}, "text": "..."}`, ou `{"success": false, "error": {...}}`.
+
+**Tu as déjà un programme écrit pour l'API `/v2` courante des outils de lecture du web ?** Branche-le sur ce serveur au lieu d'un service en ligne : les mêmes routes et les mêmes réponses, sur ta machine, sans clé ni crédits.
+
+```bash
+curl -X POST http://127.0.0.1:3777/v2/scrape \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://en.wikipedia.org/wiki/Web_scraping", "formats": ["markdown", "links"]}'
+```
+
+`POST /v2/scrape`, `/v2/search`, `/v2/map`, `/v2/crawl` et `/v2/batch/scrape` ; un crawl ou un lot est une tâche, qu'on lit avec `GET` et qu'on arrête avec `DELETE`. `GET /v2` en donne la liste. Ce que ce serveur ne fait pas (un résumé écrit par une IA, un proxy furtif, un webhook) est nommé dans `warning`, jamais fait autrement en silence. Pour écouter sur une autre adresse, il faut définir `WECRAWL_API_KEY` ; les clients envoient alors `Authorization: Bearer <clé>`.
 
 ---
 
@@ -224,9 +274,9 @@ Le paquet s'installe depuis GitHub (`npm install github:wifi-x-be/WE-Crawl`), pa
 
 Choisis ce que tu veux à chaque requête (`--format` en ligne de commande, une liste séparée par des virgules) :
 
-`markdown` · `text` · `html` · `raw_html` · `links` · `images` · `metadata` · `outline` · `hidden_text` · `screenshot`
+`markdown` · `text` · `html` · `raw_html` · `links` · `images` · `metadata` · `outline` · `hidden_text` · `screenshot` · `network` · `changes`
 
-Une capture d'écran s'enregistre avec `--screenshot <fichier>` et demande un navigateur.
+Une capture d'écran s'enregistre avec `--screenshot <fichier>` et demande un navigateur. `network` donne les données JSON que la page demande à ses serveurs (il faut un navigateur). `changes` donne ce qui a changé depuis le dernier appel avec `changes`.
 
 ---
 

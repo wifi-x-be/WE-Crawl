@@ -42,7 +42,7 @@ const P = {
   url: { type: 'string', description: 'Page address.' },
   formats: {
     type: 'array', items: { type: 'string', enum: FORMATS }, default: ['markdown'],
-    description: 'outline: headings with section sizes.',
+    description: 'outline: headings with section sizes. network: the JSON the page loads. changes: what changed since the last call with changes.',
   },
   only_main_content: { type: 'boolean', default: true, description: 'false = the whole page.' },
   include_tags: { type: 'array', items: { type: 'string' }, maxItems: 30, description: 'CSS selectors to keep.' },
@@ -176,10 +176,19 @@ function outlineText(outline) {
     outline.map((s) => `${'  '.repeat(Math.max(0, s.level - floor))}${s.index}. ${s.title} (${n(s.length)})`).join('\n');
 }
 
+/** What changed on a page since the last look, in words and as a list of lines. */
+export function changesText(c) {
+  if (c.status === 'new') return '## Changes\n\nFirst look at this page: it is remembered, and the next look will say what changed.';
+  if (c.status === 'same') return `## Changes\n\nNo change since ${c.since}.`;
+  return `## Changes\n\nChanged since ${c.since}: ${n(c.added)} ${noun(c.added, 'line')} added, ${n(c.removed)} removed.\n\n${fence(c.diff, 'diff')}` +
+    (c.more_lines ? `\n\n(${n(c.more_lines)} more lines)` : '');
+}
+
 function pageBody(r, links = askedOf(r).links) {
   const parts = [];
   // An empty text: the page has none, or the reading started after its end (a warning says so).
   const empty = r.total_length ? '(nothing to read from this start_index)' : '(the page has no readable text)';
+  if (r.changes !== undefined) parts.push(changesText(r.changes));
   if (r.outline !== undefined) parts.push(outlineText(r.outline));
   if (r.markdown !== undefined) parts.push(r.markdown ? linkStyle(r.markdown, links) : empty);
   if (r.text !== undefined) parts.push(r.markdown !== undefined ? `## Plain text\n\n${r.text}` : (r.text || empty));
@@ -190,6 +199,12 @@ function pageBody(r, links = askedOf(r).links) {
   }
   if (r.images !== undefined) {
     parts.push(`## Images (${r.images.length})\n\n${r.images.map((i) => (i.alt ? `- ${i.url} - ${i.alt.replace(/\s+/g, ' ')}` : `- ${i.url}`)).join('\n') || '(none)'}`);
+  }
+  if (r.network !== undefined) {
+    parts.push(`## Data loaded by the page (${r.network.length})\n\n${r.network.map((x) => {
+      const json = JSON.stringify(x.data, null, 1);
+      return `${x.method} ${x.url}\n\n${fence(json.length > 20000 ? `${json.slice(0, 20000)}\n... (${n(json.length)} characters in all)` : json, 'json')}`;
+    }).join('\n\n') || '(none)'}`);
   }
   if (r.metadata !== undefined) parts.push(`## Metadata\n\n${fence(JSON.stringify(r.metadata, null, 2), 'json')}`);
   if (r.hidden_text !== undefined) {
@@ -492,7 +507,7 @@ export const TOOLS = [
       type: 'object', required: ['urls'], additionalProperties: false,
       properties: {
         urls: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 20, description: 'Addresses, 20 at most.' },
-        formats: P.formats, only_main_content: P.only_main_content, include_tags: P.include_tags, exclude_tags: P.exclude_tags,
+        formats: { ...P.formats, description: 'outline: headings with section sizes.' }, only_main_content: P.only_main_content, include_tags: P.include_tags, exclude_tags: P.exclude_tags,
         render: P.render, mobile: P.mobile,
         max_tokens: P.max_tokens, links: P.links,
         max_length: { type: 'integer', minimum: 0, default: 8000, description: 'Characters per page, 0 = all.' },

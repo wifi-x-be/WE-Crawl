@@ -20,7 +20,7 @@ const bare = (host) => host.toLowerCase().replace(/^www\./, '');
 
 // Files that are never a readable page (PDF stays: WECRAWL reads those).
 const ASSET = new RegExp('\\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|css|js|mjs|map|json|xml|rss|atom|zip|gz|tgz|bz2|tar|rar|7z|' +
-  'mp3|mp4|m4a|m4v|avi|mov|wmv|webm|ogg|wav|flac|woff2?|ttf|otf|eot|exe|msi|dmg|pkg|deb|rpm|apk|iso|bin|docx?|xlsx?|pptx?|csv|epub)$', 'i');
+  'mp3|mp4|m4a|m4v|avi|mov|wmv|webm|ogg|wav|flac|woff2?|ttf|otf|eot|exe|msi|dmg|pkg|deb|rpm|apk|iso|bin|doc|xls|ppt|csv|epub)$', 'i');
 const TRACKING = /^(?:utm_[a-z]+|fbclid|gclid|msclkid|mc_cid|mc_eid|igshid|yclid|_hsenc|_hsmi|ref_src)$/i;
 
 /** A redirect that would take a crawl out of its scope: stopped before the hop is asked for, then counted, never reported as a failure. */
@@ -219,17 +219,21 @@ export async function mapSite(input, options = {}) {
  * @param {string} input
  * @param {object} [options] max_pages, max_depth, scope ("path" | "site" | "domain"), include, exclude,
  *   concurrency, delay_ms, time_budget (seconds), plus the scrape options applied to every page
- * @param {{onPage?: (count: number, total: number, url: string) => void, signal?: AbortSignal}} [hooks]
- *   onPage is called after each page read; aborting signal stops the crawl after the pages in progress
+ * @param {{onPage?: (count: number, total: number, url: string) => void, signal?: AbortSignal,
+ *   onResult?: (page: object, count: number) => void, keep?: boolean, resume?: object, onState?: (state: () => object) => void}} [hooks]
+ *   onPage is called after each page read; aborting signal stops the crawl after the pages in progress.
+ *   onResult receives each page as it is read; with keep: false the pages are not kept for the answer (a long crawl
+ *   saved to disk). onState receives, after each page, a function that gives what is needed to go on later: hand
+ *   that object back as resume to continue the same crawl.
  */
 export async function crawlSite(input, options = {}, hooks = {}) {
-  const maxPages = clamp(options.max_pages ?? options.maxPages, 1, 200, 10);
+  const maxPages = clamp(options.max_pages ?? options.maxPages, 1, 5000, 10);
   const maxDepth = clamp(options.max_depth ?? options.maxDepth, 0, 20, 3);
   const scope = String(options.scope || 'path').toLowerCase();
   if (!['path', 'site', 'domain'].includes(scope)) throw new WecrawlError('invalid_argument', 'scope must be "path", "site" or "domain".');
   const include = patterns(options.include, 'include');
   const exclude = patterns(options.exclude, 'exclude');
-  const budget = clamp(options.time_budget ?? options.timeBudget, 5, 3600, 120) * 1000;
+  const budget = clamp(options.time_budget ?? options.timeBudget, 5, 24 * 3600, 120) * 1000;
   const wanted = options.formats == null ? ['markdown'] : (Array.isArray(options.formats) ? options.formats : [options.formats]);
   const wantsLinks = wanted.map((f) => String(f).toLowerCase()).includes('links');
   // What belongs to one page (a list of sections, a fingerprint, a place to resume) means nothing over a whole site.
@@ -247,16 +251,23 @@ export async function crawlSite(input, options = {}, hooks = {}) {
   let robots = null;
   try { robots = await getRobots(start.origin); } catch { /* treated as no rules */ }
   const asked = robots && robots.crawlDelay ? robots.crawlDelay * 1000 : 0;
-  const delay = Math.max(clamp(options.delay_ms ?? options.delayMs, 0, 60000, 250), Math.min(asked, 10000));
-  const concurrency = asked ? 1 : clamp(options.concurrency, 1, 4, 2);
+  const concurrency = asked ? 1 : clamp(options.concurrency, 1, 8, 2);
+  // Starts are spaced out so that a site never sees a burst: 250 ms for two readers, less for more of them when asked.
+  let delay = Math.max(clamp(options.delay_ms ?? options.delayMs, 0, 60000, Math.min(250, Math.round(500 / concurrency))), Math.min(asked, 10000));
 
   const started = Date.now();
-  const queue = [{ url: start.href, depth: 0 }];
+  const from = hooks.resume || null;
+  const queue = from ? from.queue.map(({ url, depth }) => ({ url, depth })) : [{ url: start.href, depth: 0 }];
   // Both keyed by page (pageKey), so that two spellings of one page are read once.
-  const seen = new Set([pageKey(start)]);
-  const delivered = new Set();
+  const seen = new Set(from ? from.seen : [pageKey(start)]);
+  const delivered = new Set(from ? from.delivered : []);
   const pages = [];
   const errors = [];
+  const reading = new Set(); // the items being read: a crawl stopped now has to read them again
+  let count = from ? from.count : 0; // pages read, those of an earlier run included
+  let slowed = 0;
+  const keep = hooks.keep !== false;
+  const state = () => ({ queue: [...reading, ...queue].map(({ url, depth }) => ({ url, depth })), seen: [...seen], delivered: [...delivered], count });
   const stats = { skipped_by_robots: 0, skipped_out_of_scope: 0 };
   let inFlight = 0;
   let nextSlot = 0;
@@ -288,10 +299,11 @@ export async function crawlSite(input, options = {}, hooks = {}) {
     for (;;) {
       if (hooks.signal && hooks.signal.aborted) { cancelled = true; return; }
       if (Date.now() - started > budget) { outOfTime = true; return; }
-      if (pages.length + inFlight >= maxPages) { if (!inFlight) return; await sleep(50); if (pages.length >= maxPages) return; continue; }
+      if (count + inFlight >= maxPages) { if (!inFlight) return; await sleep(50); if (count >= maxPages) return; continue; }
       const item = queue.shift();
       if (!item) { if (!inFlight) return; await sleep(50); continue; }
       inFlight++;
+      reading.add(item);
       try {
         await turn();
         const out = await readOne(item.url, { ...so, fallback: 'none', direct: false });
@@ -306,36 +318,53 @@ export async function crawlSite(input, options = {}, hooks = {}) {
         delivered.add(key);
         if (item.depth < maxDepth) for (const l of out.links || []) enqueue(l.url, out.url, item.depth + 1);
         if (!wantsLinks) delete out.links;
-        if (pages.length < maxPages) {
-          pages.push({ ...out, depth: item.depth });
-          if (hooks.onPage) { try { hooks.onPage(pages.length, maxPages, out.url); } catch { /* a listener never stops the crawl */ } }
+        if (count < maxPages) {
+          const page = { ...out, depth: item.depth };
+          count++;
+          if (keep) pages.push(page);
+          if (hooks.onResult) hooks.onResult(page, count); // a page that cannot be saved stops the crawl: nothing is lost in silence
+          reading.delete(item);
+          if (hooks.onState) hooks.onState(state);
+          if (hooks.onPage) { try { hooks.onPage(count, maxPages, out.url); } catch { /* a listener never stops the crawl */ } }
         }
       } catch (e) {
         if (e instanceof LeftScope) { stats.skipped_out_of_scope++; continue; }
+        if (!(e instanceof WecrawlError) && e && typeof e.code === 'string' && e.syscall) throw e; // the disk, not the page
+        // "Too many requests": the site sets the pace. Everybody slows down, and this page gets a second chance.
+        if (e && e.status === 429 && !item.again) {
+          slowed++;
+          delay = Math.min(10000, Math.max(1000, delay * 2));
+          nextSlot = Math.max(nextSlot, Date.now() + Math.min(5000, delay * 2));
+          queue.push({ ...item, again: true });
+          continue;
+        }
         const d = describeError(e);
         // A page that robots.txt closes, or that is held back because robots.txt could not be read, is skipped by robots.
         if (d.code === 'robots_disallowed' || d.code === 'robots_unavailable') stats.skipped_by_robots++;
         else errors.push({ url: item.url, error: d });
       } finally {
         inFlight--;
+        reading.delete(item);
       }
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
+  if (hooks.onState) hooks.onState(state);
 
   const out = {
     url: start.href,
     pages,
-    stats: { pages: pages.length, failed: errors.length, ...stats, left_in_queue: queue.length, seconds: Math.round((Date.now() - started) / 100) / 10 },
+    stats: { pages: count, failed: errors.length, ...stats, left_in_queue: queue.length, seconds: Math.round((Date.now() - started) / 100) / 10 },
   };
   if (errors.length) out.errors = errors.slice(0, 50);
   const warnings = [];
   if (outOfTime) warnings.push(`The crawl stopped at its time budget (${Math.round(budget / 1000)} s); raise time_budget to go further.`);
   if (asked > 10000) warnings.push(`This site asks for ${robots.crawlDelay} s between requests; WECRAWL waited 10 s.`);
-  if (queue.length && pages.length >= maxPages) out.truncated = true;
+  if (slowed) warnings.push('This site answered "too many requests"; WECRAWL slowed down and tried those pages again.');
+  if (queue.length && count >= maxPages) out.truncated = true;
   if (outOfTime && queue.length) out.truncated = true;
   if (cancelled) { out.truncated = true; warnings.push('The crawl was cancelled before it finished; these are the pages read so far.'); }
-  if (!pages.length && errors.length) {
+  if (!count && errors.length) {
     const first = errors[0].error;
     throw new WecrawlError(first.code, `The crawl could not read its starting page: ${first.message}`);
   }

@@ -386,7 +386,7 @@ describe('what goes wrong in the request', () => {
     assert.equal(refusedWith(await post('/v1/search', { query: 'x', engine: 'nope' }), 400, 'invalid_argument'), 'engine must be one of: auto, duckduckgo, bing, startpage, searxng, brave.');
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, shield: 'maybe' }), 400, 'invalid_argument'), 'shield must be true or false.');
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, formats: ['markdown', 'pdf'] }), 400, 'invalid_argument'),
-      'formats[1] must be one of: markdown, text, html, raw_html, links, images, metadata, outline, hidden_text, screenshot.');
+      'formats[1] must be one of: markdown, text, html, raw_html, links, images, metadata, outline, hidden_text, screenshot, network, changes.');
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, actions: [{ type: 'dance' }] }), 400, 'invalid_argument'), 'actions[0].type must be one of: click, type, press, scroll, scroll_until_stable, wait.');
     assert.equal(site.hits.length, before);
   });

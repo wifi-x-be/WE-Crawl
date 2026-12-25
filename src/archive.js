@@ -8,17 +8,20 @@ const PUBLIC_BASE = 'https://web.archive.org';
 const PUBLIC_API = 'https://archive.org';
 
 /** Time limits in milliseconds (an object so that a test can shorten them). */
-export const LIMITS = { index: 10000, replay: 20000, whole: 25000, keep: 10 * 60 * 1000 };
+export const LIMITS = { index: 10000, second: 3000, replay: 20000, whole: 25000, keep: 10 * 60 * 1000 };
 
 // HTTP statuses of the live page that a copy can make up for. 401, 407 and 451 are decisions, not accidents.
 const STATUSES = (s) => s === 403 || s === 404 || s === 410 || s === 429 || s >= 500;
 const CODES = new Set(['blocked_by_site', 'dns_failed', 'tls_error', 'too_many_redirects', 'fetch_failed', 'timeout']);
-const WORTH_READING = /html|xhtml|pdf|text\/plain|json|warc\/revisit/i;
+const WORTH_READING = /html|xhtml|pdf|text\/plain|json|warc\/revisit|officedocument|opendocument/i;
 const SECRET_WORD = /(^|[^a-z])(token|key|sig|signature|password|passwd|pwd|pass|session|sessionid|sid|auth|code|secret)([^a-z]|$)/;
 const SECRET_END = /(token|apikey|key|sig|signature|password|secret|auth|session|sessionid)$/;
 const LOCAL_SUFFIX = /\.(local|internal|lan|localdomain|home\.arpa|test|invalid|example|localhost)$/;
 
-const asked = new Map(); // address -> { at, snap } (snap is null for "nothing found"); kept for LIMITS.keep
+const asked = new Map(); // address -> { at, snap } (a promise of the copy, null for "nothing found"); kept for LIMITS.keep
+let running = 0;
+/** Is a copy still being looked for? The command line does not wait for one that nobody needs any more. */
+export const archiveBusy = () => running > 0;
 
 const off = () => /^(off|0|false|no)$/i.test(String(process.env.WECRAWL_ARCHIVE || '').trim());
 const doubleUrl = () => String(process.env.WECRAWL_ARCHIVE_URL || '').trim().replace(/\/+$/, '');
@@ -111,19 +114,38 @@ async function findSnapshot(address, left) {
   const base = doubleUrl() || PUBLIC_BASE;
   const api = doubleUrl() || PUBLIC_API;
   const enc = encodeURIComponent(address);
-  const index = await settle(asJson(`${base}/cdx/search/cdx?url=${enc}&output=json&filter=statuscode:200&fl=timestamp,original,mimetype&limit=-3`, Math.min(LIMITS.index, left())));
-  if (Array.isArray(index)) {
+  // Two services know the captures. The full index is asked first; when it is slow, the other one is asked as well
+  // without giving up on the first, and whichever finds a capture settles it.
+  const fromIndex = async () => {
+    const index = await settle(asJson(`${base}/cdx/search/cdx?url=${enc}&output=json&filter=statuscode:200&fl=timestamp,original,mimetype&limit=-3`, Math.min(LIMITS.index, left())));
+    if (!Array.isArray(index)) return undefined; // no answer: this says nothing about the captures
     const rows = index.filter((r) => Array.isArray(r) && /^\d{14}$/.test(String(r[0])));
     for (let i = rows.length - 1; i >= 0; i--) {
       if (WORTH_READING.test(String(rows[i][2] || ''))) return { ts: String(rows[i][0]), original: address };
     }
-    if (rows.length) return null; // captures exist, but not of a kind that can be read
-  }
-  if (left() <= 0) return null;
-  const avail = await settle(asJson(`${api}/wayback/available?url=${enc}`, Math.min(LIMITS.index, left())));
-  const near = avail && avail.archived_snapshots && avail.archived_snapshots.closest;
-  if (near && near.available && String(near.status) === '200' && /^\d{14}$/.test(String(near.timestamp))) return { ts: String(near.timestamp), original: address };
-  return null;
+    return rows.length ? null : undefined; // captures exist, but not of a kind that can be read: null
+  };
+  const fromAvailable = async () => {
+    if (left() <= 0) return undefined;
+    const avail = await settle(asJson(`${api}/wayback/available?url=${enc}`, Math.min(LIMITS.index, left())));
+    const near = avail && avail.archived_snapshots && avail.archived_snapshots.closest;
+    if (near && near.available && String(near.status) === '200' && /^\d{14}$/.test(String(near.timestamp))) return { ts: String(near.timestamp), original: address };
+    return undefined;
+  };
+  const first = fromIndex();
+  let timer;
+  const slow = new Promise((resolve) => { timer = setTimeout(() => resolve('slow'), LIMITS.second); });
+  const early = await Promise.race([first, slow]);
+  clearTimeout(timer);
+  if (early !== 'slow' && early !== undefined) return early;
+  const second = fromAvailable();
+  if (early === undefined) return (await second) || null;
+  return new Promise((resolve) => {
+    let waiting = 2;
+    const done = (snap) => { waiting--; if (snap || snap === null || !waiting) resolve(snap || null); };
+    first.then(done);
+    second.then(done);
+  });
 }
 
 /** The captured page itself, without the archive's own frame (id_), or null. */
@@ -165,6 +187,36 @@ async function lookup(address, left) {
   return replay(snap, left);
 }
 
+/** The copy of an address, looked for once: { at, snap } where snap is a promise that never rejects. */
+function copyOf(address) {
+  let hit = asked.get(address);
+  if (hit && Date.now() - hit.at > LIMITS.keep) hit = undefined;
+  if (!hit) {
+    const end = Date.now() + LIMITS.whole;
+    let timer;
+    const capped = new Promise((resolve) => { timer = setTimeout(() => resolve(null), LIMITS.whole); });
+    running++;
+    const snap = Promise.race([settle(lookup(address, () => end - Date.now())), capped]).finally(() => { clearTimeout(timer); running--; });
+    hit = { at: Date.now(), snap };
+    if (asked.size >= 50) asked.delete(asked.keys().next().value);
+    asked.delete(address);
+    asked.set(address, hit);
+  }
+  return hit;
+}
+
+/**
+ * The live read is going badly (refused, gone, silent) but is not over: start looking for a copy now, so that
+ * the wait for the browser and the wait for the archive overlap. The same rules as archiveFallback decide
+ * whether the address may be sent at all. Never throws, returns nothing.
+ */
+export function archiveAhead(input, o = {}, error) {
+  try {
+    const verdict = eligible(input, o, { error });
+    if (verdict.ok) copyOf(verdict.url.href);
+  } catch { /* the fallback itself will tell */ }
+}
+
 /**
  * The dated copy of a page the live read could not give, presented like any result, or null. Never throws.
  * @param {string} input the address that was asked for
@@ -176,20 +228,7 @@ export async function archiveFallback(input, o = {}, { error = null, result = nu
     const verdict = eligible(input, o, { error, result });
     if (!verdict.ok) return null;
     const address = verdict.url.href;
-    const key = address;
-    let hit = asked.get(key);
-    if (hit && Date.now() - hit.at > LIMITS.keep) { asked.delete(key); hit = undefined; }
-    let snap;
-    if (hit) snap = hit.snap;
-    else {
-      const end = Date.now() + LIMITS.whole;
-      const left = () => end - Date.now();
-      let timer;
-      const capped = new Promise((resolve) => { timer = setTimeout(() => resolve(null), LIMITS.whole); });
-      try { snap = await Promise.race([settle(lookup(address, left)), capped]); } finally { clearTimeout(timer); }
-      if (asked.size >= 50) asked.delete(asked.keys().next().value);
-      asked.set(key, { at: Date.now(), snap: snap || null });
-    }
+    const snap = await copyOf(address).snap;
     if (!snap) return null;
 
     const captured = stamp(snap.ts);

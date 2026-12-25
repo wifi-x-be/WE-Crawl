@@ -9,6 +9,7 @@ import { TOOLS, callTool, mcpTools, openAiTools, inputSchemaTools, enabledTools,
 import { closeBrowsers } from './browser.js';
 import { describeError, WecrawlError } from './errors.js';
 import { config, VERSION } from './config.js';
+import { createV2, v2Failure } from './v2.js';
 
 // A Map and not an object: the name comes from the request, and an object would also answer for "constructor" or "__proto__".
 const ROUTES = new Map([['scrape', 'wecrawl_scrape'], ['search', 'wecrawl_search'], ['map', 'wecrawl_map'], ['crawl', 'wecrawl_crawl'],
@@ -86,6 +87,7 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
 
+  const v2 = createV2(); // the routes of the common "/v2" scraping API, and their jobs (src/v2.js)
   const server = http.createServer(async (req, res) => {
     const send = (status, body) => {
       const text = JSON.stringify(body);
@@ -107,6 +109,12 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
       if (key) {
         const given = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''));
         if (!given || !keyOk(given[1].trim())) throw new WecrawlError('unauthorized', 'Missing or wrong API key (Authorization: Bearer ...).');
+      }
+
+      if (route === '/v2' || route.startsWith('/v2/')) {
+        await v2.handle({ req, res, url, route, send, readJson });
+        if (res.writableEnded) log(`[wecrawl] ${route} answered in ${Date.now() - started} ms`);
+        return;
       }
 
       // HEAD gets the answer of GET: same status and headers, and Node leaves the body out by itself.
@@ -142,7 +150,8 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
     } catch (e) {
       const d = describeError(e);
       log(`[wecrawl] ${route} failed in ${Date.now() - started} ms: ${d.code}`);
-      if (!res.headersSent) send(STATUS[d.code] || 500, { success: false, error: d });
+      // Under /v2 the error is the message itself, with our code beside it: the shape those clients read.
+      if (!res.headersSent) send(STATUS[d.code] || 500, route === '/v2' || route.startsWith('/v2/') ? v2Failure(d) : { success: false, error: d });
       else res.end();
     }
   });
@@ -163,6 +172,7 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
     server,
     url: shown,
     async close() {
+      v2.close();
       await new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); });
       await closeBrowsers().catch(() => {});
     },

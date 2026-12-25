@@ -543,7 +543,10 @@ class Document {
       }
       if (!f.fixed && !f.spaces.length) f.fixed = 2;
     } else {
-      if (!f.fixed && !f.spaces.length) f.fixed = 1;
+      // A simple font always shows one byte per glyph, whatever its ToUnicode table declares: some producers
+      // write a two-byte code space there, and believing it drops every other letter.
+      f.fixed = 1;
+      f.spaces = [];
       f.first = Number(this.get(dict.FirstChar)) || 0;
       const widths = this.get(dict.Widths);
       if (Array.isArray(widths)) f.widths = widths.map((x) => Number(this.get(x)) || 0);

@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.1.0 - 2026-12-25
+
+WE-CRAWL 2.1 reads office documents, saves a whole site and picks up where it stopped, says what changed on a page, and plugs into the AI programs you already have. Still free, still local, still no npm dependencies and no account.
+
+### Reads
+
+- **Office documents.** Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and OpenDocument (.odt, .ods, .odp) files are read as Markdown: headings, lists, tables, links, notes, dates and percentages as they are displayed. Text, sheets and slides that a reader of the file cannot see are left out, and a warning says so. The reader is our own: still no npm dependency. The binary formats of before 2007 (.doc, .xls, .ppt) are refused with a clear message.
+- **PDF files that lost letters.** Some PDF files declare the codes of their fonts wrongly, and every other letter went missing. They are now read in full (on a 22-page economic study: 99.6 % of the words of the reference text).
+- **`network` format**: the JSON data a page asks its servers for while it is built, often cleaner than the page itself. Text in that data that is not displayed and reads like orders to an AI is set aside, as in the page.
+- **A click puts the cursor in the field**, as it does for a person, and a click on a label selects its field. Typing with no field selected gives a warning instead of losing the text in silence.
+
+### Watches
+
+- **`changes` format and `wecrawl watch <url>`**: what was added and removed since the last look, line by line. `--every 2h` keeps looking, `--include-tag` watches one part (a price, a date), `--exit-code` serves scripts. The last text is kept on your machine only.
+
+### Crawls
+
+- **Saved as it goes.** `crawl --out <folder>` writes each page as soon as it is read. A crawl that was stopped (Ctrl+C, a power cut, a page limit) continues with `--resume`, without reading a page twice.
+- **Larger**: up to 5,000 pages into a folder or through the library (200 through the MCP tool, as before), with no time limit when saving to a folder.
+- **Faster when you ask**: `--concurrency` up to 8 and `--delay-ms`. The pause a site asks for in its robots.txt still wins.
+- **Slows down when told to**: after "too many requests" (HTTP 429), the whole crawl slows down and the page is tried once more.
+- Office documents are followed, as PDF files are.
+
+### Plugs into what you already have
+
+- **`/v2` routes on the local HTTP API.** A program written for the common `/v2` scraping API can be pointed at `wecrawl serve` instead of a cloud service: `POST /v2/scrape`, `/v2/search`, `/v2/map`, `/v2/crawl` and `/v2/batch/scrape`, with the names and the answers such a client reads. A crawl or a batch is a job: started by one request, read with `GET` (long answers come in parts, through `next`), stopped with `DELETE`. Tried with a widely used client library of that API, unchanged: page reads, search, map, crawls and a 105-page batch.
+- **Formats through these routes**: markdown, html, rawHtml, links, images, screenshot, json (filled from a schema), emails, phoneNumbers, attributes, network and changeTracking.
+- **Nothing is done silently in another way.** What this server does not do (a summary written by an AI, a stealth proxy, a webhook, a script sent with the request) is named in `warning`, or refused with a sentence that says what to use instead. No key and no credits; jobs are kept in memory for an hour.
+- **`wecrawl setup`** adds WE-CRAWL to the AI programs on your computer: Claude Desktop, Cursor, Copilot (VS Code), Gemini CLI, Codex and Devin; for Claude Code it gives the one command to run. It shows what it is about to write and asks first (`--yes` for scripts, `--dry-run` to only look). It adds one entry named `wecrawl` and leaves every other character of the file where it was; a copy of each file is kept next to it. A file it cannot read with certainty (comments, a layout it does not know) is not changed: the lines to add are shown instead. An entry that someone changed by hand stays, unless `--force`. `--remove` takes the entry out again; `--local` starts the copy you have instead of fetching the published one.
+
+### Waits less
+
+- **The archive is asked while the live page is still being tried**, when that page is refused, missing or silent, instead of after it. Its two indexes are asked side by side when the first is slow.
+
+### Fixes
+
+- **A browser that is slow to start.** On a very busy machine, Chrome or Edge can take more than 20 seconds to start, and the read failed with "The browser did not start". It now has 45 seconds. A browser that really fails to start is still reported at once.
+
 ## 2.0.0 - 2026-12-18
 
 WE-CRAWL 2 reads more of the web, and says more precisely what it read. Still free, still local, still no npm dependencies and no account.

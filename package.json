@@ -1,6 +1,6 @@
 {
   "name": "wecrawl",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "The web, readable by your AI. Free, local web reader for AI agents: scrape, search, map, crawl and extract to clean Markdown. Zero dependencies, MCP server included. By WIFI-X.",
   "type": "module",
   "bin": {

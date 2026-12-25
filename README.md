@@ -77,7 +77,7 @@ wecrawl doctor
 
 ## What it does
 
-Besides turning any page into clean Markdown, four things made for AI agents.
+Besides turning any page into clean Markdown, six things made for AI agents.
 
 ### Outline first
 
@@ -107,6 +107,23 @@ wecrawl scrape https://example.com --hidden-text
 ```
 
 <img src="assets/demo-hidden.png" alt="WE-CRAWL reporting hidden text that reads like instructions to an AI, on a local test page" width="100%">
+
+### A whole site in a folder
+
+Each page is written as soon as it is read, up to 5,000 pages. Stopped halfway? The same command with `--resume` goes on from there.
+
+```bash
+wecrawl crawl https://docs.python.org/3/tutorial/ --max-pages 500 --out python-docs
+wecrawl crawl https://docs.python.org/3/tutorial/ --max-pages 500 --out python-docs --resume
+```
+
+### What changed
+
+`wecrawl watch` tells you which lines were added or removed since the last look. Point at one part of the page to watch a price or a date.
+
+```bash
+wecrawl watch https://example.com/plans --include-tag ".price" --every 2h
+```
 
 ### A receipt on every page
 
@@ -140,6 +157,18 @@ With `--json`, the same receipt comes as data (shortened here):
 
 ---
 
+## New in 2.1
+
+- **Documents read like pages.** Word, Excel, PowerPoint and OpenDocument files come out as Markdown, with their headings, lists and tables. PDF files that lost every other letter are read in full.
+- **A whole site, in several goes if need be.** `crawl --out` writes each page as soon as it is read, `--resume` continues after a stop.
+- **What changed.** `wecrawl watch` gives the lines added and removed since the last look.
+- **The data behind the page.** The `network` format gives the JSON a page asks its servers for.
+- **Plugged in with one command.** `wecrawl setup` adds WE-CRAWL to your AI programs, after showing you what it will write. A program written for the common `/v2` API can call `wecrawl serve`.
+
+What 2.1 does not change: it reads about as many web pages as 2.0. A site that refuses robots stays refused, a scanned document (a picture) is not read, and neither are Office files of before 2007 (.doc, .xls, .ppt).
+
+---
+
 ## New in 2.0
 
 - **Reads more pages.** A page that comes back empty is read again in the browser. The browser waits for late text, scrolls endless lists, opens closed blocks, reads frames, and waits for a "Just a moment..." check that clears by itself (it never solves one). When the live page cannot be read at all, you get the dated Internet Archive copy, clearly marked (`fallback: "none"` to stay live).
@@ -163,9 +192,10 @@ Your AI agent gets six tools over MCP. The command line covers five of them.
 | `wecrawl_map` | List the addresses of a site. | `wecrawl map <url>` |
 | `wecrawl_crawl` | Follow a section of a site, page by page. | `wecrawl crawl <url> --max-pages 50` |
 | `wecrawl_batch_scrape` | Read several pages in one call. | MCP, HTTP API and library only |
+| `wecrawl_scrape` with `changes` | What changed on a page since the last look. | `wecrawl watch <url> --every 2h` |
 | `wecrawl_extract` | Pull out the fields you name, as JSON. | `wecrawl extract <url> --field title=h1 --field link=a.more@href` |
 
-PDF files are read as text too. `wecrawl --help` lists every option.
+PDF, Word, Excel, PowerPoint and OpenDocument files are read too. `wecrawl --help` lists every option.
 
 ---
 
@@ -183,6 +213,16 @@ WE-CRAWL speaks MCP over stdio. Add this entry to your client's MCP settings, re
   }
 }
 ```
+
+Or let WE-CRAWL write it for you (without installing: `npx -y github:wifi-x-be/WE-Crawl setup`):
+
+```bash
+wecrawl setup            # shows what it would write, then asks
+wecrawl setup --dry-run  # shows it, writes nothing
+wecrawl setup --remove   # takes the entry out again
+```
+
+It knows where Claude Desktop, Cursor, Copilot (VS Code), Gemini CLI, Codex and Devin keep their MCP settings. It adds the one entry named `wecrawl` and leaves every other line of the file as it was; a copy of each file is kept next to it first. A file it cannot read with certainty (one with comments, for example) is not changed: it shows the lines to add. For Claude Code it gives the one command to run. In a script, where there is nobody to ask, add `--yes`.
 
 Works with Claude and other AI agents.
 
@@ -203,7 +243,17 @@ curl -X POST http://127.0.0.1:3777/v1/scrape \
   -d '{"url": "https://en.wikipedia.org/wiki/Web_scraping", "formats": ["outline"]}'
 ```
 
-Endpoints: `POST /v1/scrape`, `/v1/search`, `/v1/map`, `/v1/crawl`, `/v1/batch`, `/v1/extract`, and `GET /v1/tools`. The body is the tool's arguments as JSON (the names are in `wecrawl tools`). The answer is `{"success": true, "data": {...}, "text": "..."}`, or `{"success": false, "error": {...}}`. To listen on another address you must set `WECRAWL_API_KEY`; clients then send `Authorization: Bearer <key>`.
+Endpoints: `POST /v1/scrape`, `/v1/search`, `/v1/map`, `/v1/crawl`, `/v1/batch`, `/v1/extract`, and `GET /v1/tools`. The body is the tool's arguments as JSON (the names are in `wecrawl tools`). The answer is `{"success": true, "data": {...}, "text": "..."}`, or `{"success": false, "error": {...}}`.
+
+**Already have a program written for the common `/v2` scraping API?** Point it at this server instead of a cloud service: the same routes and the same answers, on your machine, with no key and no credits.
+
+```bash
+curl -X POST http://127.0.0.1:3777/v2/scrape \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://en.wikipedia.org/wiki/Web_scraping", "formats": ["markdown", "links"]}'
+```
+
+`POST /v2/scrape`, `/v2/search`, `/v2/map`, `/v2/crawl` and `/v2/batch/scrape`; a crawl or a batch is a job, read with `GET` and stopped with `DELETE`. `GET /v2` lists them. What this server does not do (a summary written by an AI, a stealth proxy, a webhook) is named in `warning`, never done silently in another way. To listen on another address you must set `WECRAWL_API_KEY`; clients then send `Authorization: Bearer <key>`.
 
 ---
 
@@ -224,9 +274,9 @@ The package is installed from GitHub (`npm install github:wifi-x-be/WE-Crawl`), 
 
 Pick any of these per request (`--format` on the command line, a comma-separated list):
 
-`markdown` · `text` · `html` · `raw_html` · `links` · `images` · `metadata` · `outline` · `hidden_text` · `screenshot`
+`markdown` · `text` · `html` · `raw_html` · `links` · `images` · `metadata` · `outline` · `hidden_text` · `screenshot` · `network` · `changes`
 
-A screenshot is saved with `--screenshot <file>` and needs a browser.
+A screenshot is saved with `--screenshot <file>` and needs a browser. `network` is the JSON data the page loads from its servers (needs a browser). `changes` is what changed since the last call with `changes`.
 
 ---
 

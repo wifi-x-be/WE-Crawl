@@ -26,6 +26,8 @@ const READ_GRACE = 8000;
 const CHECK_FIRST = 8000;
 const CHECK_SECOND = 10000;
 const STABLE_QUIET = 750;
+const DATA_MAX = 40; // answers kept for the network format
+const DATA_BYTES = 4 * 1048576; // and their size, all together
 const STABLE_MAX = 3000;
 const STABLE_MIN_AGE = 1500;
 const PROBE_STEPS = 8;
@@ -33,6 +35,8 @@ const PROBE_MS = 6000;
 const FRAME_TOTAL = 2 * 1024 * 1024;
 
 const IDLE_MS = 45000;
+// A busy machine can take more than 20 s to start a browser. One that fails to start says so at once, whatever this is.
+const START_WAIT = 45000;
 const MAX_PAGES = 4;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -433,7 +437,7 @@ async function launch(kind) {
   watchExit();
 
   try {
-    const v = await conn.send('Browser.getVersion', {}, undefined, 20000);
+    const v = await conn.send('Browser.getVersion', {}, undefined, START_WAIT);
     b.product = v.product || '';
     b.userAgent = v.userAgent || '';
     await conn.send('Browser.setDownloadBehavior', { behavior: 'deny' }, undefined, 5000).catch(() => {});
@@ -476,6 +480,9 @@ async function stopByProfile(dir) {
 async function launchOnPort(kind, exe, dir, temp, pipeArgs) {
   const args = pipeArgs.map((a) => (a === '--remote-debugging-pipe' ? '--remote-debugging-port=0' : a));
   const portFile = path.join(dir, 'DevToolsActivePort');
+  // One budget for the whole start: the port, the connection to it, the first answer.
+  const limit = Date.now() + START_WAIT;
+  const left = () => Math.max(5000, limit - Date.now());
   // The note says so: a later run that finds this folder knows to look for a browser that outlived its program.
   if (temp) { try { fs.writeFileSync(path.join(dir, OWNER_FILE), JSON.stringify({ pid: process.pid, started: new Date().toISOString(), port: true })); } catch { /* works without */ } }
   let stderr = '';
@@ -490,7 +497,8 @@ async function launchOnPort(kind, exe, dir, temp, pipeArgs) {
     let failed = false;
     child.once('error', () => { failed = true; });
     child.once('exit', (code) => { if (code !== 0) failed = true; });
-    for (const end = Date.now() + PORT_WAIT; !found && !failed && Date.now() < end;) {
+    // The last try is given all the time left: the browser may only be slow.
+    for (const end = temp && !attempt ? Date.now() + PORT_WAIT : limit; !found && !failed && Date.now() < end;) {
       await sleep(100);
       try { found = parseActivePort(fs.readFileSync(portFile, 'utf8')); } catch { /* not written yet */ }
     }
@@ -505,7 +513,7 @@ async function launchOnPort(kind, exe, dir, temp, pipeArgs) {
   };
   if (!found) throw await giveUp('it started again on its own, and never said where to reach it');
   let opened;
-  try { opened = await openSocket(found.port, found.path, 5000); } catch (e) { throw await giveUp(e.message.replace(/\.$/, '')); }
+  try { opened = await openSocket(found.port, found.path, left()); } catch (e) { throw await giveUp(e.message.replace(/\.$/, '')); }
 
   const conn = new SocketConnection(opened.socket, opened.rest);
   const b = { kind, exe, dir, temp, child, conn, socket: opened.socket, pid: 0, pages: 0, idleTimer: null, product: '', userAgent: '', queue: [], active: 0 };
@@ -515,7 +523,7 @@ async function launchOnPort(kind, exe, dir, temp, pipeArgs) {
   live.add(b);
   watchExit();
   try {
-    const v = await conn.send('Browser.getVersion', {}, undefined, 20000);
+    const v = await conn.send('Browser.getVersion', {}, undefined, left());
     b.product = v.product || '';
     b.userAgent = v.userAgent || '';
     await conn.send('Browser.setDownloadBehavior', { behavior: 'deny' }, undefined, 5000).catch(() => {});
@@ -808,7 +816,7 @@ function markHiddenInPage(mark, cap, budget, doc = document) {
 export async function renderPage(url, opts = {}) {
   const {
     timeout = config.timeout, waitFor = null, actions = [], mobile = false, screenshot = false, fullPage = false,
-    useProfile = false, settle = 5000, robots = true, autoScroll = true, direct = false,
+    useProfile = false, settle = 5000, robots = true, autoScroll = true, direct = false, network = false,
   } = opts;
   // A site off the allowed list is refused before a browser is even started.
   let asked = null;
@@ -816,7 +824,7 @@ export async function renderPage(url, opts = {}) {
   if (asked && (asked.protocol === 'http:' || asked.protocol === 'https:')) assertHostAllowed(asked.hostname);
   const b = await acquire(useProfile ? 'profile' : 'temp');
   try {
-    return await withSlot(b, () => renderOn(b, String(url), { timeout, waitFor, actions, mobile, screenshot, fullPage, settle, robots, autoScroll, direct, ephemeral: !useProfile }));
+    return await withSlot(b, () => renderOn(b, String(url), { timeout, waitFor, actions, mobile, screenshot, fullPage, settle, robots, autoScroll, direct, network, ephemeral: !useProfile }));
   } finally {
     release(b);
   }
@@ -942,6 +950,23 @@ async function renderOn(b, url, o) {
       call.catch(() => {});
     };
 
+    // With o.network: the JSON the page asks for while it is built, kept as it arrives (a later navigation would drop it).
+    const dataSeen = new Map();
+    const methods = new Map();
+    const data = { items: [], reading: [], size: 0, left: 0 };
+    const keepData = (requestId, item, encoded) => {
+      dataSeen.delete(requestId);
+      if (data.items.length >= DATA_MAX || encoded > DATA_BYTES || data.size > DATA_BYTES) { data.left++; return; }
+      const kept = { url: item.url, method: methods.get(requestId) || 'GET', status: item.status, body: null };
+      data.items.push(kept);
+      data.reading.push(send('Network.getResponseBody', { requestId }, 10000).then((r) => {
+        const body = r.base64Encoded ? Buffer.from(r.body, 'base64').toString('utf8') : r.body;
+        if (data.size + body.length > DATA_BYTES) { data.left++; return; }
+        data.size += body.length;
+        kept.body = body;
+      }).catch(() => { /* gone with its page */ }));
+    };
+
     off = conn.on(sessionId, (method, p) => {
       if (method === 'Fetch.requestPaused') { onPaused(p).catch(() => {}).then(() => { for (const w of [...waiters]) w(); }); return; }
       if (method === 'Page.lifecycleEvent') {
@@ -955,10 +980,15 @@ async function renderOn(b, url, o) {
           state.headers = p.response.headers || {};
           state.mime = p.response.mimeType || '';
         }
+        if (o.network && (p.type === 'XHR' || p.type === 'Fetch') && p.response.status >= 200 && p.response.status < 300
+          && /[/+]json\b/i.test(p.response.mimeType || '')) dataSeen.set(p.requestId, { url: p.response.url, status: p.response.status });
       } else if (method === 'Network.requestWillBeSent') {
         inflight.add(p.requestId);
+        if (o.network && p.request) methods.set(p.requestId, p.request.method);
       } else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
         inflight.delete(p.requestId);
+        const item = dataSeen.get(p.requestId);
+        if (item && method === 'Network.loadingFinished') keepData(p.requestId, item, p.encodedDataLength || 0);
       } else if (method === 'Page.javascriptDialogOpening') {
         send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
       } else if (method === 'Inspector.targetCrashed') {
@@ -1143,7 +1173,11 @@ async function renderOn(b, url, o) {
         else await sleep(Math.min(Number(action.milliseconds ?? action.ms ?? 1000) || 0, left(30000)));
       } else if (type === 'click') {
         const ok = await evaluate(`(() => { let el; try { el = document.querySelector(${JSON.stringify(selector)}); } catch (e) { return 'invalid'; }
-          if (!el) return false; el.scrollIntoView({ block: 'center' }); el.click(); return true; })()`);
+          if (!el) return false; el.scrollIntoView({ block: 'center' });
+          // A person's click also puts the cursor in the field (or in the field of the label): el.click() alone does not.
+          const label = el.closest('label'); const field = (label && label.control) || el.closest('input,textarea,select,button,a[href],[tabindex],[contenteditable]');
+          if (field) { try { field.focus({ preventScroll: true }); } catch (e) { /* a click is still a click */ } }
+          el.click(); return true; })()`);
         if (ok === 'invalid') throw new WecrawlError('invalid_argument', `"${selector}" is not a valid CSS selector.`);
         if (!ok) warnings.push(`click: nothing matches "${selector}".`);
         else await settleAfterAction();
@@ -1152,6 +1186,10 @@ async function renderOn(b, url, o) {
           const ok = await evaluate(`(() => { let el; try { el = document.querySelector(${JSON.stringify(selector)}); } catch (e) { return false; }
             if (!el) return false; el.scrollIntoView({ block: 'center' }); el.focus(); return true; })()`);
           if (!ok) { warnings.push(`type: nothing matches "${selector}".`); continue; }
+        } else if (!(await evaluate(`(() => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+            return !!el && (el.isContentEditable || /^(?:INPUT|TEXTAREA|IFRAME)$/.test(el.tagName)); })()`))) {
+          warnings.push('type: no field was selected, so the text went nowhere. Give the selector of the field, or click it first.');
+          continue;
         }
         await send('Input.insertText', { text: String(action.text ?? '') });
         await sleep(150);
@@ -1241,6 +1279,11 @@ async function renderOn(b, url, o) {
       hiddenMarked: apart && !!page.marks && page.marks.complete === true && !page.truncated && !(page.frames && page.frames.complete === false),
     };
     if (page.marks) out.marks = { looked: page.marks.looked, marked: page.marks.marked, complete: page.marks.complete, ms: page.marks.ms };
+    if (o.network) {
+      await Promise.all(data.reading);
+      out.network = data.items.filter((x) => x.body !== null);
+      if (data.left) warnings.push(`${data.left} more data answer${data.left === 1 ? ' was' : 's were'} left out (${DATA_MAX} answers and ${DATA_BYTES / 1048576} MB at most).`);
+    }
     if (o.screenshot) {
       const params = { format: 'png' };
       if (o.fullPage) {

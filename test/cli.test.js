@@ -243,7 +243,7 @@ describe('scrape', () => {
 
   it('refuses what needs a browser when the browser is switched off, and creates no file', async () => {
     const shot = path.join(scratch, 'shot.png');
-    failed(await scrape('/status', '--screenshot', shot), /^Error \(invalid_argument\): wait_for, actions, screenshot and use_profile need the browser: they cannot be combined with render "never"\.\n$/);
+    failed(await scrape('/status', '--screenshot', shot), /^Error \(invalid_argument\): wait_for, actions, screenshot, network and use_profile need the browser: they cannot be combined with render "never"\.\n$/);
     assert.equal(fs.existsSync(shot), false);
     failed(await scrape('/status', '--wait-for', '100'), /need the browser/);
   });
