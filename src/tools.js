@@ -76,10 +76,11 @@ const P = {
   mobile: { type: 'boolean', default: false, description: 'Mobile version.' },
   max_age: { type: 'integer', minimum: 0, default: 3600, description: 'Seconds; 0 = refetch.' },
   use_profile: { type: 'boolean', default: false, description: 'Signed-in profile ("wecrawl login").' },
+  with_me: { type: 'boolean', default: false, description: 'If refused: opens in the user\'s browser, read once they copy it. Ask them first.' },
   timeout: { type: 'integer', minimum: 1000, maximum: 180000, default: 30000, description: 'ms per page.' },
   max_tokens: { type: 'integer', minimum: 100, description: 'Token budget of the answer text.' },
   links: { type: 'string', enum: LINK_STYLES, default: 'inline', description: 'refs: numbered, shorter. none: text only.' },
-  fallback: { type: 'string', enum: ['archive', 'none'], default: 'archive', description: 'If the live page fails: the dated Internet Archive copy, marked. none = never.' },
+  fallback: { type: 'string', enum: ['archive', 'none'], default: 'archive', description: 'If the live page fails: the dated copy of a public web archive (or the public record of a paper), marked. none = never.' },
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -95,6 +96,7 @@ const ROBOTS_SAID = {
   ignored: 'robots.txt ignored (set by the user)',
   unreadable: 'robots.txt gave no rules (its answer was not HTTP)',
   unreachable: 'robots.txt did not answer (page asked for directly)',
+  person: 'opened and copied by a person, not fetched by WECRAWL',
 };
 
 /* The receipt in one line: when the page was read, the fingerprint of its text, what was checked. */
@@ -125,7 +127,7 @@ function archiveLine(r) {
   const a = (r.receipt && r.receipt.archive) || {};
   const live = a.live || {};
   const answered = live.code && live.status ? `${live.code}, HTTP ${live.status}` : live.code || (live.status ? `HTTP ${live.status}` : 'with nothing readable');
-  return `Archived copy saved ${dayOf(a.captured_at)} by the Internet Archive; the live page answered ${answered}.${a.snapshot_url ? ` Snapshot: ${a.snapshot_url}` : ''}`;
+  return `Archived copy saved ${dayOf(a.captured_at)} by ${a.library && a.library !== 'Internet Archive' ? a.library : 'the Internet Archive'}; the live page answered ${answered}.${a.snapshot_url ? ` ${a.library === 'Common Crawl' ? 'Index entry' : 'Snapshot'}: ${a.snapshot_url}` : ''}`;
 }
 
 /**
@@ -136,15 +138,20 @@ function pageHeader(r, { tokens, short = false } = {}) {
   const lines = [`URL: ${r.url}`];
   if (r.requested_url) lines.push(`Asked for: ${r.requested_url}`);
   if (r.title) lines.push(`Title: ${r.title}`);
+  const o0 = r.outcome && r.outcome.via;
   const how = [`HTTP ${r.status}`];
-  if (r.rendered) how.push('rendered with the local browser');
+  if (o0 === 'person') how.push('handed over by a person from their own browser');
+  else if (r.rendered) how.push('rendered with the local browser');
   if (r.cached) how.push('from cache');
   lines.push(`Status: ${how.join(', ')}`);
   const o = r.outcome;
   if (o && (o.code !== 'ok' || o.escalated)) {
-    lines.push(`Outcome: ${o.code}${o.reason ? ` - ${o.reason}` : ''}${o.escalated ? ' (read with the browser after the plain request came back empty)' : ''}`);
+    lines.push(`Outcome: ${o.code}${o.reason ? ` - ${o.reason}` : ''}${o.escalated ? ' (read with the browser after the plain request brought little text)' : ''}`);
   }
   if ((r.receipt && r.receipt.archive) || (o && o.via === 'archive')) lines.push(archiveLine(r));
+  const rec = r.receipt && r.receipt.record;
+  if (rec) lines.push(`Public record of the paper from ${rec.source}, not the page: ${rec.record_url}`);
+  if (r.receipt && r.receipt.door === 'plain_name') lines.push('Refused at first, then given when asked under the name of WECRAWL alone.');
   if (r.receipt) lines.push(short ? shortReceipt(r.receipt) : receiptLine(r.receipt));
   if (r.unchanged === true) lines.push('Unchanged: the text of this page still has the fingerprint you gave. Nothing is sent again.');
   else if (r.unchanged === false) lines.push('Changed: the text of this page no longer has the fingerprint you gave. Here it is.');
@@ -334,6 +341,13 @@ export function fitTokens(r, budget, startIndex = 0, links = 'inline') {
 // The tools
 // ---------------------------------------------------------------------------------------------
 
+/** with_me: who to tell that a page waits for the person, and what stops the wait. Nobody sits at a server. */
+function personOf(args, hooks = {}) {
+  if (!args.with_me) return args;
+  if (hooks.server) throw new WecrawlError('invalid_argument', 'with_me needs a person at this machine: it works on the command line, in an assistant (MCP) and in a program, not through the HTTP API.');
+  return { ...args, on_wait: hooks.onWait, signal: hooks.signal };
+}
+
 export const TOOLS = [
   {
     name: 'wecrawl_scrape',
@@ -361,14 +375,15 @@ export const TOOLS = [
           description: 'Fingerprint from an earlier read.',
         },
         shield: P.shield,
-        max_age: P.max_age, use_profile: P.use_profile,
+        max_age: P.max_age, use_profile: P.use_profile, with_me: P.with_me,
         full_page: { type: 'boolean', default: false, description: 'Whole-page screenshot.' },
         fallback: P.fallback,
         timeout: P.timeout,
       },
     },
-    async run(args) {
+    async run(args, hooks) {
       const url = need(args, 'url');
+      args = personOf(args, hooks);
       // With a query the answer is a handful of passages: their size is set by the reader, not by the page-sized default.
       return scrape(url, args.query && args.max_length == null ? args : { max_length: 40000, ...args });
     },
@@ -524,7 +539,7 @@ export const TOOLS = [
         throw new WecrawlError('invalid_argument', 'Screenshots are not available in a batch; use wecrawl_scrape for each page.');
       }
       // Among several pages, one where the query matches nothing says so in a line: its outline would only be noise.
-      const results = await batchScrape(urls, { max_length: rest.query ? 3000 : 8000, ...rest, no_match: 'nothing' }, 3, hooks);
+      const results = await batchScrape(urls, { max_length: rest.query ? 3000 : 8000, ...personOf(rest, hooks), no_match: 'nothing' }, 3, hooks);
       return { total: results.length, ok: results.filter((x) => x.ok).length, results };
     },
     format(r) {
@@ -557,11 +572,11 @@ export const TOOLS = [
           description: 'Parts to return (default: metadata, json_ld, headings, tables, emails, phones; none with fields or schema).',
         },
         shield: P.shield,
-        render: P.render, wait_for: P.wait_for, actions: P.actions, mobile: P.mobile, max_age: P.max_age, use_profile: P.use_profile, timeout: P.timeout,
+        render: P.render, wait_for: P.wait_for, actions: P.actions, mobile: P.mobile, max_age: P.max_age, use_profile: P.use_profile, with_me: P.with_me, timeout: P.timeout,
       },
     },
-    async run(args) {
-      return extract(need(args, 'url'), args);
+    async run(args, hooks) {
+      return extract(need(args, 'url'), personOf(args, hooks));
     },
     format(r) {
       let json = JSON.stringify(r); // compact: indentation is tokens the reader pays for
@@ -583,9 +598,9 @@ export const SCHEMA_KEYWORDS = new Set(['type', 'enum', 'minimum', 'maximum', 'i
 
 // Options that the code behind a tool reads although its schema does not show them: accepted as they are, because
 // programs and tests rely on them. map reads render; crawl reads formats, delay_ms and concurrency; batch takes
-// section and known_fingerprint and leaves them out (they belong to one page).
+// section and known_fingerprint and leaves them out (they belong to one page), and with_me (one page after the other).
 const UNLISTED = new Map([['wecrawl_map', ['render']], ['wecrawl_crawl', ['formats', 'delay_ms', 'concurrency']],
-  ['wecrawl_batch_scrape', ['section', 'known_fingerprint']]]);
+  ['wecrawl_batch_scrape', ['section', 'known_fingerprint', 'with_me']]]);
 const ENUM_ALIASES = new Map([['ddg', 'duckduckgo']]); // the short name the search code has always accepted
 const KIND = { string: 'text', integer: 'a whole number', boolean: 'true or false', array: 'a list', object: 'an object' };
 

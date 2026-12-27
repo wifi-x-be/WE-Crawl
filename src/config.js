@@ -12,7 +12,7 @@ const int = (name, fallback) => {
 };
 
 // Bumped by hand, once per release, together with package.json (the quiet-harbour rule).
-export const VERSION = '2.1.0';
+export const VERSION = '2.2.0';
 
 /** Home of everything WECRAWL keeps on disk (cache, optional signed-in browser profile). */
 export function homeDir() {
@@ -41,6 +41,10 @@ export const config = {
   get braveKey() { return env.WECRAWL_BRAVE_API_KEY || env.BRAVE_API_KEY || ''; },
   get apiKey() { return env.WECRAWL_API_KEY || ''; },
   get language() { return env.WECRAWL_LANGUAGE || 'en-US,en;q=0.9'; },
+  /** How long a window opened by with_me waits for the person, in seconds. */
+  get personWait() { return Math.max(5, int('WECRAWL_PERSON_WAIT', 120)); },
+  /** How long a batch may come back at the end for the copies a library could not lend at once, in seconds (0: not at all). */
+  get batchWait() { return int('WECRAWL_BATCH_WAIT', 60); },
   /** An HTTP proxy for everything WECRAWL fetches ("http://host:port", or "none" to ignore HTTP_PROXY and friends). */
   get proxy() { return (env.WECRAWL_PROXY || '').trim(); },
   /** When set, the only sites WECRAWL may read: "docs.python.org, *.github.com". */

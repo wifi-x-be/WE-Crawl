@@ -6,9 +6,10 @@ import crypto from 'node:crypto';
 import { parseHTML, serialize, textOf, find, attr, decodeEntities, select, remove, compileSelector } from './html.js';
 import { toMarkdown } from './markdown.js';
 import { normalizeTree } from './normalize.js';
+import { carriedText } from './records.js';
 import { metadataOf, linksOf, imagesOf, baseOf } from './extract.js';
 import { extractMain } from './candidates.js';
-import { httpGet, normalizeUrl, assertPublicHost, assertHostAllowed, assertRobotsAllowed, decodeBody } from './net.js';
+import { httpGet, normalizeUrl, assertPublicHost, assertHostAllowed, assertRobotsAllowed, decodeBody, wasCut } from './net.js';
 import { renderPage, findBrowser } from './browser.js';
 import { cacheGet, cacheSet } from './cache.js';
 import { pdfToText } from './pdf.js';
@@ -18,8 +19,9 @@ import { HIDDEN_MARK, shieldTree, shieldMetadata, shieldMarkdown, cleanInvisible
 import { WecrawlError, describeError } from './errors.js';
 import { changesOf } from './changes.js';
 import { config } from './config.js';
-import { outcomeOf } from './outcome.js';
+import { outcomeOf, visibleChars, THIN_BELOW } from './outcome.js';
 import { escalateIfNeeded } from './escalate.js';
+import { askPerson } from './handover.js';
 
 // The marks our own browser pass leaves on a rendered page (see browser.js): never part of what the site sent.
 const MARK_IN_HTML = new RegExp(` ${HIDDEN_MARK}="[^"]*"`, 'g');
@@ -27,6 +29,9 @@ const MARK_IN_HTML = new RegExp(` ${HIDDEN_MARK}="[^"]*"`, 'g');
 export const FORMATS = ['markdown', 'text', 'html', 'raw_html', 'links', 'images', 'metadata', 'outline', 'hidden_text', 'screenshot', 'network', 'changes'];
 /** The whole text of a page, next to a result that may only hold a part of it (never printed: a symbol is not JSON). */
 const WHOLE = Symbol('whole text');
+const textOfResult = new WeakMap();
+/** The whole text a result was made from, even when only a part of it (or another format) is given back. */
+export const wholeTextOf = (result) => textOfResult.get(result) || '';
 const RETRY_IN_BROWSER = new Set([202, 403, 406, 429, 503, 520, 521, 522, 523, 524, 525, 526, 530]);
 const STATUS_TEXT = { 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found',
   405: 'Method Not Allowed', 406: 'Not Acceptable', 408: 'Request Timeout', 410: 'Gone', 418: "I'm a teapot", 429: 'Too Many Requests',
@@ -101,6 +106,9 @@ export function scrapeOptions(o = {}) {
     knownFingerprint: known,
     shield: !(o.shield === false || /^(off|false|no|0)$/i.test(String(o.shield ?? ''))),
     useProfile: !!o.use_profile,
+    withMe: !!o.with_me,
+    signal: o.signal && typeof o.signal.addEventListener === 'function' ? o.signal : null,
+    onWait: typeof o.on_wait === 'function' ? o.on_wait : null,
     fullPage: !!o.full_page,
     timeout: clamp(o.timeout, 1000, 180000, config.timeout),
     fallback: fallbackOf(o.fallback),
@@ -138,8 +146,8 @@ export function needsJavaScript(html) {
 }
 
 const WALL_TITLE = /^\s*(just a moment|attention required|access denied|un instant|one moment|security check|pardon our interruption|verif\w+ (you|that you) are human|(bot|human|robot) (verification|check)|are you a robot|access to this page has been denied|ddos-guard|checking your browser)/i;
-const WALL_TEXT = /verify (you are|that you are|you're) (a )?human|are you a robot|unusual traffic|enable javascript and cookies to continue|testing whether you are a human|what code is in the image|your support id is|press (&|and) hold|pardon our interruption|access to this page has been denied|checking your browser before|incapsula incident|captcha/i;
-const WALL_HTML = /captcha-delivery\.com|px-captcha/i;
+const WALL_TEXT = /verify (you are|that you are|you're) (a )?human|are you a robot|unusual traffic|enable javascript and cookies to continue|testing whether you are a human|what code is in the image|your support id is|press (&|and) hold|pardon our interruption|access to this page has been denied|checking your browser before|incapsula incident|captcha|sorry, you have been blocked|you don't have permission to access [^<]{1,300} on this server/i;
+const WALL_HTML = /captcha-delivery\.com|px-captcha|id=["']anubis_challenge["']|action=["']\/errors\w*\/validateCaptcha["']/i;
 
 function looksLikeChallenge(title, text) {
   return WALL_TITLE.test(title || '') || (text.length < 800 && WALL_TEXT.test(text));
@@ -166,6 +174,7 @@ export function wallOf(html) {
 function protectionOf(html, words = '') {
   if (/captcha-delivery\.com/i.test(html)) return 'DataDome';
   if (/px-captcha|perimeterx/i.test(html)) return 'PerimeterX';
+  if (/id=["']anubis_challenge["']/i.test(html)) return 'Anubis';
   if (/_Incapsula_Resource|incapsula incident/i.test(`${html} ${words}`)) return 'Imperva';
   if (/\/TSPD\//.test(html) || /your support id is/i.test(words)) return 'F5';
   if (/cf-chl|\/cdn-cgi\/challenge-platform\/|challenges\.cloudflare\.com/i.test(html) || /^\s*(just a moment|attention required|un instant)/i.test(words)) return 'Cloudflare';
@@ -200,7 +209,7 @@ function blockedBySite(url, wall) {
   const who = wall === 'anti-robot' ? '' : ` (${wall})`;
   return new WecrawlError('blocked_by_site', `${host} put an anti-robot check${who} in front of this page instead of showing it. ` +
     'WECRAWL does not solve CAPTCHAs or get around such protections. A person can open the site once with "wecrawl login" ' +
-    'and read it afterwards with use_profile.', { wall });
+    'and read it afterwards with use_profile, or hand the page over with with_me.', { wall, at: url });
 }
 
 function httpError(status, url, rendered) {
@@ -211,7 +220,7 @@ function httpError(status, url, rendered) {
     hint = rendered ? ' The site refuses automated readers. WECRAWL does not try to get around that.'
       : ' The site refuses automated readers, and no local browser was available to retry.';
   } else if (status === 404 || status === 410) hint = ' Check the address.';
-  return new WecrawlError('http_error', `${shown(url)} answered HTTP ${status}${name}.${hint}`, { status });
+  return new WecrawlError('http_error', `${shown(url)} answered HTTP ${status}${name}.${hint}`, { status, at: url });
 }
 
 /** Decide what a response body is (web page, PDF, office document, JSON, feed, plain text) and decode it. */
@@ -261,6 +270,9 @@ function validatorsOf(headers) {
   return out;
 }
 
+/** A site that asks to come back later: how long to wait when it does not say, and at most (ms; an object for the tests). */
+export const LATER = { pause: 3000, most: 10000 };
+
 export async function fetchStatic(u, o) {
   // Before each hop of a redirect: the caller's own check first (a crawl keeps to its scope: o.onRedirect),
   // so that a place it refuses is not even asked for its robots.txt; then robots.txt.
@@ -268,7 +280,20 @@ export async function fetchStatic(u, o) {
     if (o.onRedirect) await o.onRedirect(next);
     return assertRobotsAllowed(next, { direct: o.direct });
   };
-  const res = await httpGet(u, { mobile: o.mobile, timeout: o.timeout, onRedirect });
+  const ask = (timeout) => httpGet(u, { mobile: o.mobile, timeout, onRedirect });
+  const started = Date.now();
+  let res = await ask(o.timeout);
+  // (A crawl slows down by itself, for the whole site.)
+  if (!o.onRedirect && (res.status === 429 || (res.status === 503 && res.headers['retry-after']))) {
+    // The site says "too many requests, later": wait the time it asks for, once, when that is a few seconds.
+    const said = String(res.headers['retry-after'] || '').trim();
+    const pause = /^\d+$/.test(said) ? Number(said) * 1000 : LATER.pause;
+    const rest = o.timeout - (Date.now() - started) - pause;
+    if (pause <= LATER.most && rest >= 2000) {
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      res = await ask(rest);
+    }
+  }
   const page = classify({ url: res.url, status: res.status, rendered: false, warnings: [] }, res.body, res.contentType);
   // The facts of this fetch, for the receipt that goes with the result.
   page.fetch = { at: Date.now(), bytes: res.body.length, redirects: res.redirects.length, ...validatorsOf(res.headers) };
@@ -297,6 +322,19 @@ const AHEAD_AFTER = 10000;
 /** Look for the archive's copy while the live page is still being tried (see archiveAhead). */
 const ahead = (url, o, error) => { if (o.fallback !== 'none') loadArchive().then((mod) => { if (mod && mod.archiveAhead) mod.archiveAhead(url, o, error); }); };
 
+const NETWORKS = /^(?:facebook|twitter|x|linkedin|pinterest|reddit|tumblr|email|telegram|jetpack-whatsapp|whatsapp|pocket|threads|bluesky|mastodon|print)$/i;
+/**
+ * A "share" button of a blog is a link to the page itself with ?share=facebook (and nb=1): followed, it leaves for the
+ * network. Whoever copied it wants the page.
+ */
+export function withoutShareButton(u) {
+  if (!NETWORKS.test(u.searchParams.get('share') || '')) return u;
+  const page = new URL(u.href);
+  page.searchParams.delete('share');
+  if (page.searchParams.get('nb') === '1') page.searchParams.delete('nb');
+  return page;
+}
+
 /** The cache key of a fetched page: the address, the way it was read and what was asked of the browser. */
 export function pageCacheKey(u, mode, o) {
   return JSON.stringify(['page', 2, u.href, mode, o.mobile, o.waitFor, o.actions, ...(o.formats && o.formats.includes('network') ? ['network'] : [])]);
@@ -307,7 +345,7 @@ export function pageCacheKey(u, mode, o) {
  * @returns {Promise<object>} { url, requested, status, kind, body, rendered, cached, warnings, ... }
  */
 export async function fetchPage(input, o) {
-  const u = normalizeUrl(input);
+  const u = withoutShareButton(normalizeUrl(input));
   assertHostAllowed(u.hostname); // first: a site off the list is not even looked up, and never served from the cache
   await assertPublicHost(u.hostname);
   const robots = await assertRobotsAllowed(u, { direct: o.direct });
@@ -342,8 +380,10 @@ export async function fetchPage(input, o) {
       page = await fetchStatic(u, o);
     } catch (e) {
       // A redirect loop is often ended by a cookie the first answer sets: a browser keeps it, a plain read does not.
-      if (!(mode === 'auto' && e instanceof WecrawlError && e.code === 'too_many_redirects' && findBrowser())) throw e;
-      page = await fetchRendered(u.href, o, false);
+      // A connection closed without a word may be open to a browser, just as an HTTP 403 may be.
+      if (!(mode === 'auto' && e instanceof WecrawlError && (e.code === 'too_many_redirects' || wasCut(e)) && findBrowser())) throw e;
+      if (wasCut(e)) ahead(u.href, o, e);
+      try { page = await fetchRendered(u.href, o, false); } catch (again) { throw wasCut(e) ? e : again; }
     } finally { clearTimeout(silent); }
     if (page.kind === 'html') plainWall = wallOf(page.body);
     if (mode === 'auto' && (page.wantsBrowser || plainWall)) {
@@ -551,7 +591,7 @@ export function receiptOf(page, facts = {}) {
   const r = {
     fetched_at: new Date(at).toISOString().replace(/\.\d{3}Z$/, 'Z'),
     age_seconds: Math.max(0, Math.round((Date.now() - at) / 1000)),
-    method: page.rendered ? 'browser' : 'request',
+    method: page.person ? 'person' : page.rendered ? 'browser' : 'request',
   };
   if (page.rendered && page.browser) r.browser = page.browser;
   if (f.redirects !== undefined) r.redirects = f.redirects;
@@ -564,6 +604,8 @@ export function receiptOf(page, facts = {}) {
   if (facts.hiddenText !== undefined) r.hidden_text = facts.hiddenText;
   if (facts.extraction) r.extraction = facts.extraction;
   if (page.archive) r.archive = page.archive;
+  if (page.door) r.door = page.door;
+  if (page.record) r.record = page.record;
   return r;
 }
 
@@ -658,6 +700,19 @@ export function present(page, o) {
       if (!chosen.children.length) warnings.push(`Nothing on this page matches include_tags (${includeTags.join(', ')}).`);
     } else if (o.onlyMainContent) ({ node, heading, method, warning } = extractMain(root, { pageUrl: page.url, reparse }));
     markdown = toMarkdown(node, { baseUrl: base });
+    if (!chosen && visibleChars(markdown) < THIN_BELOW) {
+      // Next to nothing in the page itself: some shops and sites send the text of the page as data, for a script to show.
+      const carried = carriedText(parseHTML(page.body), (text) => !guard || !readsLikeOrders(text).length);
+      if (carried) {
+        const tree = parseHTML(`<html><body>${carried.html}</body></html>`);
+        if (guard) found.push(...shieldTree(tree, { stats }));
+        const more = toMarkdown(find(tree, (n) => n.tag === 'body') || tree, { baseUrl: base }).trim();
+        if (visibleChars(more) >= THIN_BELOW) {
+          markdown = `${markdown.trim()}\n\n${more}`.trim();
+          warnings.push(`Most of this text comes from data the page carries (${carried.source}), not from what it displays.`);
+        }
+      }
+    }
     // A sign-in wall is a password field in the content itself, not one in a header or a hidden form.
     hasPassword = passwordOnPage && !!find(node, isPassword);
     passwordElsewhere = passwordOnPage && !hasPassword;
@@ -737,7 +792,7 @@ export function present(page, o) {
     }
   }
   out.title = metadata.title || '';
-  out.outcome = { ...outcomeOf({ markdown, kind: page.kind, hasPassword, passwordElsewhere }), via: page.archive ? 'archive' : page.rendered ? 'browser' : 'request', escalated: false };
+  out.outcome = { ...outcomeOf({ markdown, kind: page.kind, hasPassword, passwordElsewhere }), via: page.archive ? 'archive' : page.record ? 'record' : page.person ? 'person' : page.rendered ? 'browser' : 'request', escalated: false };
   if (out.outcome.code !== 'ok' && out.outcome.code !== 'thin' && markdown.trim()) warnings.push(out.outcome.reason);
   // raw_html is given as it came: the blocks the shield set aside (none with the shield off) are still in it.
   const rawWarning = found.length && out.raw_html !== undefined ? rawHtmlWarning(found.length, page.rendered) : '';
@@ -756,6 +811,7 @@ export function present(page, o) {
   }
 
   if (wants.has('changes')) out[WHOLE] = markdown;
+  textOfResult.set(out, markdown);
 
   // What the caller reads: the whole page, some of its sections, or the passages that answer a question.
   let body = markdown;
@@ -877,6 +933,8 @@ export async function scrape(url, options = {}) {
 }
 
 let archiveModule = null;
+let doorsModule = null;
+const loadDoors = () => (doorsModule ||= import('./doors.js').catch(() => null));
 const loadArchive = () => (archiveModule ||= import('./archive.js').catch(() => null));
 
 /** The changes format: what is different since the last time this page was looked at with this format. */
@@ -890,8 +948,39 @@ async function withChanges(url, result, o) {
   return result;
 }
 
+const PERSON_STATUS = new Set([401, 403, 429]);
+
+/** Is what went wrong something the person can help with, by opening the page themselves? */
+export function personCanHelp(error, result) {
+  if (error) return error.code === 'blocked_by_site' || error.code === 'robots_disallowed' || (error.code === 'http_error' && PERSON_STATUS.has(Number(error.status)));
+  return !!result && !!result.outcome && result.outcome.code === 'login_wall';
+}
+
 /**
- * The one way to read an address: fetch, format, try the browser when a plain read came back empty or thin,
+ * "With me": the page opens in the person's own browser, they copy it, the copy is read (see handover.js). WECRAWL
+ * itself asks the site for nothing here. Never kept in the cache: it may be the person's own page.
+ */
+export async function pageFromPerson(url, o, error) {
+  const u = normalizeUrl(url);
+  assertHostAllowed(u.hostname);
+  await assertPublicHost(u.hostname);
+  const htmlOf = (c) => `<!doctype html><html><head><base href="${c.url.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></head><body>${c.html}</body></html>`;
+  const accept = (c) => {
+    if (/sorry, you have been blocked|you don't have permission to access/i.test(c.html) && wallOf(htmlOf(c))) return 'the site refuses this connection to people too: another network may be let in';
+    if (wallOf(htmlOf(c))) return 'the copy was the check, not the page behind it';
+    return pageIsEmpty(htmlOf(c)) ? 'the copy was almost empty' : '';
+  };
+  const ended = [];
+  try { if (error && error.at) ended.push(new URL(error.at).hostname); } catch { /* not an address */ }
+  const copy = await askPerson(u.href, { sites: ended, accept, onWait: o.onWait, signal: o.signal });
+  const html = htmlOf(copy);
+  return { url: copy.url, requested: u.href, status: 200, contentType: 'text/html', kind: 'html', body: html, rendered: true, person: true, cached: false,
+    warnings: ['Handed over by a person: this is what they selected and copied in their own browser.'],
+    fetch: { at: Date.now(), bytes: Buffer.byteLength(html), robots: 'person' } };
+}
+
+/**
+ * The one way to read an address: fetch, format, try the browser when a plain read came back empty, thin or short,
  * and as a last resort ask the archive fallback (when that module exists). o is the output of scrapeOptions.
  */
 export async function readOne(url, o) {
@@ -905,6 +994,17 @@ export async function readOne(url, o) {
     const pointedAt = o.includeTags.length > 0 && !!result[WHOLE] && !!result[WHOLE].trim();
     if (result.outcome.code !== 'empty' || pointedAt) return await withChanges(url, result, o);
   } catch (e) { error = e; }
+  // Refused: the same page, asked under our own name alone, before anybody or anything else is called.
+  const doors = error && o.fallback !== 'none' ? await loadDoors() : null;
+  const opened = doors && await doors.plainDoor(url, o, error);
+  if (opened) return withChanges(url, opened, o);
+  if (o.withMe && personCanHelp(error, result)) {
+    try { return await withChanges(url, present(await pageFromPerson(url, o, error), o), o); } catch (e) {
+      // Nobody came, or the window was closed: said as it is, unless a dated copy can still be given.
+      if (!error) { result.warnings = [...(result.warnings || []), describeError(e).message]; return result; }
+      error.message = `${error.message} ${describeError(e).message}`;
+    }
+  }
   if (o.fallback !== 'none') {
     const mod = await loadArchive();
     const alt = mod && typeof mod.archiveFallback === 'function' && await mod.archiveFallback(url, o, { error, result });
@@ -913,13 +1013,28 @@ export async function readOne(url, o) {
       if (o.formats.includes('changes')) alt.warnings = [...(alt.warnings || []), 'changes: the live page could not be read, so it was not compared.'];
       return alt;
     }
+    // No copy of the page anywhere: for a paper, its public record, said to be only that.
+    const record = doors && await doors.recordDoor(url, o, error);
+    if (record) {
+      if (o.formats.includes('changes')) record.warnings = [...(record.warnings || []), 'changes: the live page could not be read, so it was not compared.'];
+      return record;
+    }
+    const kept = mod && error && typeof mod.copyKept === 'function' ? mod.copyKept(url, o, error) : '';
+    if (kept) error.message = `${error.message} ${kept}`;
+    if (mod && error && typeof mod.askAgainIn === 'function') { const ms = mod.askAgainIn(url, o, error); if (ms >= 0) comeBack.set(error, ms); }
   }
   if (error) throw error;
   return result;
 }
 
+/** Errors of pages a library may still have a copy of, once it lends again -> how long to leave it alone (ms). */
+const comeBack = new WeakMap();
+/** The second round of a batch: how many pages at most. How long it may last: hooks.secondRound (ms), or WECRAWL_BATCH_WAIT (seconds). 0 for none. */
+export const SECOND_ROUND = { pages: 50 };
+
 /**
- * Read several addresses, a few at a time. Throws only for a wrong call (an option, an entry that is not
+ * Read several addresses, a few at a time. The pages whose copy could not be lent the first time are asked for again at
+ * the end, one by one, from the library only: the site that refused is left alone. Throws only for a wrong call (an option, an entry that is not
  * an address in text); after that, each entry carries its own result or error.
  * hooks.signal: entries not started when it aborts come back as { ok: false, error: { code: 'cancelled' } };
  * hooks.onPage(done, total, url): called after each entry.
@@ -935,6 +1050,8 @@ export async function batchScrape(urls, options = {}, concurrency = 3, hooks = {
   let next = 0;
   let done = 0;
   const signal = hooks && hooks.signal;
+  const later = [];
+  const said = (i) => { done++; if (hooks && hooks.onPage) { try { hooks.onPage(done, list.length, list[i]); } catch { /* a listener never stops the batch */ } } };
   const worker = async () => {
     for (;;) {
       const i = next++;
@@ -944,12 +1061,27 @@ export async function batchScrape(urls, options = {}, concurrency = 3, hooks = {
       } else {
         try { results[i] = { url: list[i], ok: true, result: await readOne(list[i], o) }; } catch (e) {
           results[i] = { url: list[i], ok: false, error: describeError(e) };
+          if (comeBack.has(e)) { later.push({ i, e }); continue; }
         }
       }
-      done++;
-      if (hooks && hooks.onPage) { try { hooks.onPage(done, list.length, list[i]); } catch { /* a listener never stops the batch */ } }
+      said(i);
     }
   };
   await Promise.all(Array.from({ length: Math.min(clamp(concurrency, 1, 6, 3), list.length || 1) }, worker));
+  const most = hooks && Number.isFinite(hooks.secondRound) ? hooks.secondRound : config.batchWait * 1000;
+  const end = Date.now() + most;
+  const mod = later.length && list.length > 1 && most > 0 ? await loadArchive() : null;
+  for (const [k, { i, e }] of later.entries()) {
+    if (mod && k < SECOND_ROUND.pages && !(signal && signal.aborted)) {
+      const wait = Math.max(0, mod.askAgainIn(list[i], o, e));
+      if (Date.now() + wait < end) {
+        if (wait) await new Promise((resolve) => { const t = setTimeout(resolve, wait); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
+        const alt = signal && signal.aborted ? null : await mod.archiveFallback(list[i], o, { error: e });
+        if (alt && o.formats.includes('changes')) alt.warnings = [...(alt.warnings || []), 'changes: the live page could not be read, so it was not compared.'];
+        if (alt) results[i] = { url: list[i], ok: true, result: alt };
+      }
+    }
+    said(i);
+  }
   return results;
 }

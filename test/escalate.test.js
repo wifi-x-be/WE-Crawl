@@ -1,7 +1,7 @@
 // A plain read that came back thin is read again by the browser, once, and only when that adds real text.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserFolders, sandbox, startSite, withEnv } from './helpers.js';
+import { browserFolders, sandbox, startSite, withEnv, worked } from './helpers.js';
 
 sandbox();
 const lib = await import('../src/index.js');
@@ -188,13 +188,13 @@ describe('a redirect loop', { skip: !INSTALLED && NO_BROWSER }, () => {
 
 describe('looksScripted on hostile pages', () => {
   it('60,000 unclosed script tags are scanned in bounded time', () => {
-    const t = Date.now();
+    const t = worked();
     const r = looksScripted('<html><body>' + '<script>'.repeat(60000));
     assert.equal(typeof r, 'boolean');
-    assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`);
-    const t2 = Date.now();
+    assert.ok(worked() - t < 2000, `took ${worked() - t} ms`);
+    const t2 = worked();
     looksScripted('<script '.repeat(60000));
-    assert.ok(Date.now() - t2 < 2000);
+    assert.ok(worked() - t2 < 2000);
   });
   it('still counts inline script and src scripts', () => {
     assert.equal(looksScripted('<script>' + 'a'.repeat(2000) + '</script>'), true);

@@ -1,7 +1,7 @@
 // The verdict on every page result: ok, thin, empty, a sign-in wall or a consent wall.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { sandbox, startSite } from './helpers.js';
+import { sandbox, startSite, worked } from './helpers.js';
 
 sandbox();
 const { outcomeOf, visibleChars } = await import('../src/outcome.js');
@@ -145,9 +145,9 @@ describe('result.outcome on a real read', () => {
 
 describe('hostile input stays fast and consent needs real evidence', () => {
   it('a long run of unclosed [ costs bounded time', () => {
-    const t = Date.now();
+    const t = worked();
     outcomeOf({ markdown: '['.repeat(200000) + 'x'.repeat(200000) });
-    assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
+    assert.ok(worked() - t < 3000, `took ${worked() - t} ms`);
   });
   it('a cookie-policy or partners page is not a consent wall', () => {
     const policy = 'Our partners\n\nWe work with trusted partners across Europe to build networks for schools and hospitals.';

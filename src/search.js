@@ -614,7 +614,7 @@ export async function search(query, options = {}) {
     const words = clean(String(query).replace(/\b(?:site|inurl|intitle|filetype):\S+/gi, ' ').replace(/(^|\s)-\S+/g, ' ').replace(/["()]/g, ' '));
     const focus = o.focus && words ? { query: words, no_match: 'start' } : {};
     // The results were chosen by the search, not asked for one by one: a site whose robots.txt does not answer is left alone.
-    const pages = await batchScrape(top.map((r) => r.url), { formats: ['markdown'], max_length: o.maxLength, ...focus, direct: false });
+    const pages = await batchScrape(top.map((r) => r.url), { formats: ['markdown'], max_length: o.maxLength, ...focus, direct: false }, 3, { secondRound: 0 });
     top.forEach((r, k) => {
       const page = pages.find((p) => p.url === r.url) || pages[k];
       if (page && page.ok) {

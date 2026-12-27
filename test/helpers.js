@@ -230,3 +230,6 @@ export function pngSize(base64) {
   const png = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   return { png, width: png ? bytes.readUInt32BE(16) : 0, height: png ? bytes.readUInt32BE(20) : 0, bytes: bytes.length };
 }
+
+/** Processor time used by this process so far (ms). Unlike the clock, it does not run while a busy machine serves other programs. */
+export const worked = () => { const { user, system } = process.cpuUsage(); return Math.round((user + system) / 1000); };

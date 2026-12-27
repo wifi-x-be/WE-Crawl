@@ -4,7 +4,7 @@
 // and ends up in the receipt. Page furniture that is not content (consent banners, link farms, "related"
 // blocks at the end) is taken out first, and the boilerplate repeated in every card of a listing is said once.
 import { attr, find, findAll, remove, textOf, contains, select, decodeEntities } from './html.js';
-import { mainContent, measure, label, isHidden, STRONG } from './extract.js';
+import { mainContent, measure, label, isHidden, STRONG, roleMain } from './extract.js';
 import { readsLikeOrders } from './shield.js';
 
 const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
@@ -23,6 +23,8 @@ const CMP = new RegExp('(?:^|[^a-z0-9])(?:onetrust|ot-sdk|cookiebot|cybot|didomi
 const CONSENT_WORDS = new RegExp('cookies?|consent|gdpr|privacy|vie priv|confidentialit|datenschutz|einwilligung|toestemming|privacidad|aceptar|accept all|reject all|' +
   'refuser|accepter|akzeptieren|ablehnen|accetta|rifiuta|aanvaard|weiger|partners|vendors|legitimate interest|preferences|personali[sz]', 'gi');
 
+// The outer boxes of consent platforms, by their exact id or class.
+const CMP_BOX = /\s(?:onetrust-(?:consent-sdk|banner-sdk|pc-sdk)|CybotCookiebotDialog|didomi-host|fc-consent-root|usercentrics-root|qc-cmp2-container|truste-consent-track|cmplz-cookiebanner-container|iubenda-cs-banner)\s/;
 const elements = (n) => n.children.filter((c) => c.tag !== undefined);
 const lenOf = (stats, n) => (stats.get(n) || { len: 0 }).len;
 const headingLevel = (n) => (/^h([1-6])$/.test(n.tag || '') ? Number(n.tag[1]) : (attr(n, 'role') === 'heading' ? Number(attr(n, 'aria-level')) || 2 : 0));
@@ -43,7 +45,9 @@ function dropConsent(body) {
       if (!s) continue;
       const share = s.len / total;
       let bad = false;
-      if (share <= 0.6 && !(find(c, (k) => k.tag === 'h1') && share > 0.3)) {
+      // A consent platform's own box can weigh more than the page it covers: its name is enough, whatever its share.
+      if (share > 0.6 && c.tag !== 'main' && c.tag !== 'article' && CMP_BOX.test(` ${attr(c, 'id') || ''} ${attr(c, 'class') || ''} `) && total - s.len >= 200) bad = true;
+      else if (share <= 0.6 && !(find(c, (k) => k.tag === 'h1') && share > 0.3)) {
         if (CMP.test(label(c))) bad = true;
         else {
           const role = (attr(c, 'role') || '').toLowerCase();
@@ -64,6 +68,8 @@ function dropLinkFarms(body) {
   const stats = measure(body);
   const total = lenOf(stats, body) || 1;
   const hub = stats.get(body).link / total > 0.5;
+  // A list that makes up most of the page's main part is what the page is for.
+  const mostOfMain = (c, s) => { for (let p = c.parent; p; p = p.parent) if (p.tag === 'main' || attr(p, 'role') === 'main') return s.len >= 0.6 * lenOf(stats, p); return false; };
   const doomed = [];
   const scan = (node) => {
     for (const c of elements(node)) {
@@ -71,7 +77,7 @@ function dropLinkFarms(body) {
       if (!s || !s.len) continue;
       const share = s.len / total;
       // On a listing page the content itself is made of links: only blocks that look like page chrome can go.
-      if (c.tag !== 'article' && c.tag !== 'main' && share < (hub ? 0.25 : 0.5) && s.link / s.len > 0.7 && (!hub || CHROME.test(`${c.tag} ${label(c)}`)) &&
+      if (c.tag !== 'article' && c.tag !== 'main' && attr(c, 'role') !== 'main' && !mostOfMain(c, s) && share < (hub ? 0.25 : 0.5) && s.link / s.len > 0.7 && (!(hub || roleMain(c)) || CHROME.test(`${c.tag} ${label(c)}`)) &&
         !find(c, (k) => k.tag === 'h1') && findAll(c, (k) => k.tag === 'a' && attr(k, 'href') !== undefined).length >= 15) doomed.push(c);
       else scan(c);
     }
@@ -416,6 +422,83 @@ function dropStrong(body) {
   for (const n of doomed) remove(n);
 }
 
+/** Does the page, or the place of the block in it, say "this is an article"? Its text is then in one block, and what stands beside it is not it. */
+function saysArticle(root, node) {
+  for (let p = node; p; p = p.parent) if (p.tag === 'article' || /articlebody|blogposting|newsarticle/i.test(`${attr(p, 'itemprop') || ''} ${attr(p, 'itemtype') || ''}`)) return true;
+  if (find(root, (n) => n.tag === 'meta' && /^(?:og:type)$/i.test(attr(n, 'property') || attr(n, 'name') || '') && /article|blog/i.test(attr(n, 'content') || ''))) return true;
+  if (find(root, (n) => n.tag === 'meta' && /^article:published_time$/i.test(attr(n, 'property') || ''))) return true;
+  return !!find(root, (n) => n.tag === 'script' && /ld\+json/i.test(attr(n, 'type') || '') && /"@type"\s*:\s*\[?\s*"(?:[A-Za-z]*Article|BlogPosting|Report)"/.test(textOf({ tag: 'x', attrs: {}, children: n.children })));
+}
+
+/**
+ * The chosen block may be only the largest part of the content: an introduction, a second section or a price list can sit
+ * beside it. Climb while what stands beside the block is running text, not links or furniture.
+ */
+const showsCards = (n) => { const h = findAll(n, (k) => /^h[2-5]$/.test(k.tag)).length; return h >= 3 && (squash(textOf(n)).match(new RegExp(PRICE.source, 'gi')) || []).length >= 3; };
+function withNeighbours(node, body, stats) {
+  const running = (n) => { const s = stats.get(n); return s ? s.len - s.link : 0; };
+  const name = (n) => squash(attr(n, 'class') || '');
+  const twins = (n) => name(n) && elements(n.parent).some((c) => c !== n && c.tag === n.tag && name(c) === name(n) && running(c) >= 100 && running(c) > stats.get(c).link && !opensWithFurniture(c, false));
+  let best = node;
+  for (let n = node; n !== body && n.parent; n = n.parent) {
+    let text = 0;
+    let link = 0;
+    for (const c of elements(n.parent)) {
+      const s = stats.get(c);
+      if (c === n || !s || !s.len || opensWithFurniture(c, false)) continue;
+      text += s.len - s.link; link += s.link;
+    }
+    const cards = elements(n.parent).some((c) => c !== n && stats.get(c) && !opensWithFurniture(c, false) && !/testimonial|review/.test(label(c)) && stats.get(c).len >= 200 && showsCards(c));
+    if ((text >= 200 && text > link && text >= 0.1 * running(n)) || cards || twins(n)) best = n.parent;
+  }
+  return best;
+}
+
+const DATED = /\b(?:19|20)\d\d\b|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\u5e74|\d\s*min\b/;
+const BYLINE = /(?:^|[^a-z0-9])(?:by-?line|authors?|dates?|dateline|published|posted|post-?meta|entry-?meta|article-?meta|meta|timestamp|info)(?:$|[^a-z0-9])/;
+/** Who wrote it and when: a short line beside the title, with a date in it or a name that says so. */
+function isByline(n) {
+  const t = squash(textOf(n));
+  if (/share|cookie|subscribe|newsletter/i.test(label(n))) return false;
+  return !!find(n, (k) => k.tag === 'time') || DATED.test(t) || BYLINE.test(label(n)) || !!find(n, (k) => BYLINE.test(label(k)) || attr(k, 'rel') === 'author');
+}
+
+/**
+ * What stands between the page's title and the chosen block is its opening: the standfirst, the photo and its caption.
+ * Taken in when it is running text and shorter than the block itself; what follows the block is left where it was.
+ */
+function withLead(node, body, stats) {
+  const h1s = findAll(body, (n) => n.tag === 'h1' && !isHidden(n));
+  if (h1s.length !== 1 || contains(node, h1s[0])) return node;
+  const h1 = h1s[0];
+  let top = node;
+  while (top && !contains(top, h1)) top = top.parent;
+  if (!top) return node;
+  let text = 0;
+  let link = 0;
+  const lead = [];
+  let open = false;
+  const walk = (el) => { // document order, from the title to the block
+    for (const c of [...elements(el)]) {
+      if (c === node) return true;
+      if (c === h1) { open = true; continue; }
+      if (contains(c, node) || contains(c, h1)) { if (walk(c)) return true; continue; }
+      const s = stats.get(c);
+      if (!open || !s || !s.len || opensWithFurniture(c, false)) continue;
+      lead.push(c); text += s.len - s.link; link += s.link;
+    }
+    return false;
+  };
+  if (!walk(top)) return node;
+  const own = lenOf(stats, node);
+  const prose = !(text < 60 || text < 2 * link || text > own * 1);
+  const good = lead.filter((c) => { const s = stats.get(c); if (s.len >= 6 && s.len <= 160 && isByline(c)) return true; return prose && s.link / s.len < 0.5 && (s.len - s.link >= 40 || PRICE.test(textOf(c))); });
+  if (!good.length) return node;
+  const wrap = { tag: 'div', attrs: Object.create(null), children: [], parent: node.parent };
+  for (const c of [...good, node]) { wrap.children.push(c); c.parent = wrap; }
+  return wrap;
+}
+
 /**
  * Choose the part of the page that holds its content.
  * @param {object} root parsed tree (changed in place: furniture is removed)
@@ -463,6 +546,10 @@ export function extractMain(root, { reparse = null } = {}) { // (pageUrl is acce
     else if (node === dense.node && semanticCandidates(body, stats, total).includes(node)) method = 'semantic';
   }
 
+  // The page says itself where its main part is: a choice that lies entirely elsewhere is wrong, even when that part is only links.
+  const mains = findAll(body, (n) => (n.tag === 'main' || (attr(n, 'role') || '').toLowerCase() === 'main') && len(n) >= 200);
+  if (!forum && mains.length === 1) { const m = mains[0]; if (!contains(node, m) && !contains(m, node)) { node = m; method = 'semantic'; heading = headingOf(body, m); } }
+
   // The page's own structured data, when the DOM holds little of it.
   if (ld && !readsLikeOrders(ld.text).length) {
     const have = new Set(wordsOf(textOf(node)));
@@ -476,7 +563,7 @@ export function extractMain(root, { reparse = null } = {}) { // (pageUrl is acce
   // The choice threw away almost everything the page says in running text: trust the whole page instead.
   const picked = measure(node).get(node) || { len: 0, link: 0 };
   const chosen = picked.len - picked.link;
-  if (method !== 'semantic' && fullText > 0 && ((chosen < 400 && fullText > 2000) || chosen < fullText * 0.05) && reparse) {
+  if (method !== 'semantic' && fullText > 0 && ((chosen < 400 && fullText > 2000) || chosen < fullText * 0.05 || (chosen < 1200 && chosen < fullText * 0.2)) && reparse) {
     const again = reparse();
     const fresh = find(again, (n) => n.tag === 'body') || again;
     preClean(again, isForum);
@@ -484,9 +571,15 @@ export function extractMain(root, { reparse = null } = {}) { // (pageUrl is acce
     return { node: fresh, heading: '', method: 'whole_page', warning: WHOLE_PAGE_WARNING };
   }
 
+  if (!forum && !saysArticle(root, node)) {
+    const wider = withNeighbours(node, body, stats);
+    if (wider !== node) { node = wider; heading = headingOf(body, node); }
+  }
+  let opened = node;
+  if (!forum) { const at = measure(body); opened = withLead(node, body, at); }
   if (forum) dropProfiles(node);
   dropPlaceholders(node);
   trimTrailing(node, forum);
   collapseCards(node);
-  return { node, heading, method, warning: '' };
+  return { node: opened, heading, method, warning: '' };
 }

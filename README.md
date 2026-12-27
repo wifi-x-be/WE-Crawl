@@ -157,6 +157,21 @@ With `--json`, the same receipt comes as data (shortened here):
 
 ---
 
+## New in 2.2
+
+- **A page that refuses robots? You open it.** With `--with-me` (or `with_me` for an agent), a refused page opens in your own everyday browser. You pass the check if there is one, select all and copy (Ctrl+A, Ctrl+C), and WE-CRAWL reads what you copied. Nothing is automated, nothing is disguised, no CAPTCHA is solved for you. It only reads a copy made after it asked, from the site it asked for, and never keeps it in the cache. The receipt says `person`.
+- **More of the page's own text.** The standfirst, photo captions, second sections, product cards and booking forms that used to be left beside the main text are now read with it, and text blocks of site builders are no longer mistaken for consent boxes.
+- **A second public library.** When the Internet Archive has no usable copy, WE-CRAWL looks in Common Crawl, which publishes a dated copy of a large part of the web about once a month. Free, no account, nothing to set up. The result names the library and the day.
+- **Dated copies more often.** The Internet Archive leaves some connections unanswered and slows down whoever asks for much: WE-CRAWL now asks it half as many questions, hangs up and calls again, and leaves it alone for a minute when it stays silent. A copy is always marked with its date.
+- **It says its name.** A page that refuses the usual request is asked for once more under the name `WECRAWL/<version>` alone. Some sites let in a program that says plainly what it is. A site that still refuses has refused.
+- **The record of a paper.** When a scientific paper cannot be read and nobody has a copy, you get its public record (title, authors, abstract), announced as a record and not as the page.
+- **Long lists come back for what was missing.** A batch asks again at the end for the copies the library could not lend at once (`WECRAWL_BATCH_WAIT`).
+- **Reads more pages**: sites that say "later" are asked once more, politely; text that a shop sends as data is found; plain `http://` pages work behind a proxy that only opens tunnels.
+
+```bash
+wecrawl scrape https://example.com/article --with-me
+```
+
 ## New in 2.1
 
 - **Documents read like pages.** Word, Excel, PowerPoint and OpenDocument files come out as Markdown, with their headings, lists and tables. PDF files that lost every other letter are read in full.
@@ -171,7 +186,7 @@ What 2.1 does not change: it reads about as many web pages as 2.0. A site that r
 
 ## New in 2.0
 
-- **Reads more pages.** A page that comes back empty is read again in the browser. The browser waits for late text, scrolls endless lists, opens closed blocks, reads frames, and waits for a "Just a moment..." check that clears by itself (it never solves one). When the live page cannot be read at all, you get the dated Internet Archive copy, clearly marked (`fallback: "none"` to stay live).
+- **Reads more pages.** A page that comes back empty is read again in the browser. The browser waits for late text, scrolls endless lists, opens closed blocks, reads frames, and waits for a "Just a moment..." check that clears by itself (it never solves one). When the live page cannot be read at all, you get the dated copy of a public library (the Internet Archive, then Common Crawl), clearly marked (`fallback: "none"` to stay live).
 - **Better text.** The main content is chosen among several candidates (densest block, `<main>` / `<article>`, forum thread, the page's own JSON-LD), and the receipt says which one won. Tables keep their shape, math comes out as TeX.
 - **Answers sized for an agent.** `max_tokens` fits the answer to a token budget, `links` chooses inline links, numbered references or none, and every result says whether the page was `ok`, `thin`, `empty`, behind a sign-in or only a cookie notice.
 - **Search with sources, still keyless.** Wikipedia, Wikidata, arXiv, OpenAlex, Crossref, GitHub, npm, PyPI, Hacker News and Marginalia, chosen from your question, with the web engines behind them.
@@ -290,6 +305,8 @@ Settings are environment variables. The common ones:
 | `WECRAWL_CACHE_TTL` | How long a page stays in the cache, in seconds (default 3600). |
 | `WECRAWL_HOME` | Where WE-CRAWL keeps its files (default `~/.wecrawl`). |
 | `WECRAWL_PROXY` | Send everything through this HTTP proxy. |
+| `WECRAWL_PERSON_WAIT` | How long `--with-me` waits for your copy, in seconds (default 120). |
+| `WECRAWL_BATCH_WAIT` | When a public library lends its copies slowly, how long a batch comes back for them at the end, in seconds (default 60, 0 for not at all). For a long list, 240 opens more pages. |
 | `WECRAWL_SEARXNG_URL` | Use your own SearXNG instance for web search. |
 | `WECRAWL_ALLOWED_HOSTS` | Read only these sites, for example `docs.python.org, *.github.com`. |
 | `WECRAWL_IGNORE_ROBOTS=1` | Do not apply `robots.txt`, for pages you are entitled to read. |

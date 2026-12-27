@@ -98,6 +98,12 @@ export function serveMcp({ input = process.stdin, output = process.stdout, log }
         if (entry && entry.cancelled) return; // the client gave up: not one more message about this request
         send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: count, total, message: `Read ${url}` } });
       };
+      let waits = 0;
+      hooks.onWait = ({ step, url, why, keys, seconds }) => {
+        if (entry && entry.cancelled) return;
+        const message = step === 'open' ? `Opened in your browser: ${url}. On that page: ${keys.join(', then ')} (within ${seconds} s).` : `Not yet: ${why}. On the page itself: ${keys.join(', then ')}.`;
+        send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ++waits / 1000, message } });
+      };
     }
     const started = Date.now();
     try {

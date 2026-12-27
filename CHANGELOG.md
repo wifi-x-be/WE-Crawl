@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.2.0 - 2026-12-27
+
+WE-CRAWL 2.2 lets a person open the door that a robot is refused, and gets a dated copy more often when a page is gone.
+
+### With you
+
+- **`--with-me` / `with_me`** (scrape and extract): when a page is refused (an anti-robot check, robots.txt, HTTP 401, 403 or 429, a sign-in wall), it opens in your own browser. You copy it, WE-CRAWL reads the copy. No automation and no disguise. Only a copy made after the request and coming from the site asked for is read; it is never kept in the cache; the result says `via: "person"`. Not available through the HTTP API. `WECRAWL_PERSON_WAIT` sets how long it waits.
+
+### Content that used to be left out
+
+- **Text blocks of site builders** (`cmp-text` and its family) are no longer mistaken for consent boxes.
+- **The opening of a page**: the standfirst, the photo captions or the price between the title and the main text come with it.
+- **Text beside the main block**: introductions, second sections, product cards and sections of the same kind are read when they are running text.
+- **Forms**: the fields of a booking or contact form are kept. Search, sign-in and newsletter forms are not.
+- **Pages closed too early**: what is written after a misplaced `</body>` belongs to the page.
+- **Badly named boxes**: an article in a frame called "newsletter", a description in a "sidebar" accordion, a list of documents that fills the main part.
+- **Prices announced as a status**, and short running texts in badly named boxes of the main part.
+- **Two more check pages are recognised** for what they are, instead of being returned as if they were the content. When the ordinary browser is then given the page, the page is read.
+- **Short scripted pages** are checked with the browser, and the browser's version is kept only when it says more without losing what the page already said. A first read that caught only the menu no longer stands in the way of the real text.
+- **Sentences in banners and slides** of the main part, message forms, buttons that carry a whole phrase, long lists of links that are the content, and the author and date beside the title.
+
+### Reads more
+
+- **A second public library.** When the Internet Archive has no usable copy of a page that cannot be read, the last eight editions of Common Crawl are searched, newest first. Free, no account, no key: a few small partial reads of its published files. The copy is dated, `receipt.archive.library` says `Common Crawl`, and the same rules apply: never for a page closed by robots.txt, never for a private address.
+- **Its own name, alone.** A page refused with HTTP 401, 403 or 406, or by a check, is asked for once more under the name `WECRAWL/<version>` and nothing else: some sites refuse a program that also shows the words of a browser and let in one that says plainly what it is. The receipt says `door: "plain_name"`. A site that still refuses has refused.
+- **Scientific papers**: when a paper cannot be read and no copy exists, its public record (title, authors, abstract, from Crossref or OpenAlex) is given, announced as a record and not as the page: `via: "record"`, `receipt.record`. `fallback: "none"` or `WECRAWL_SOURCES=off` switches it off.
+- **The Internet Archive at its own pace**: one copy at a time, with a gap. "Too many requests" is no longer taken for "no copy": WE-CRAWL rests, asks once more, and otherwise gives the date and the address of the copy that exists. A batch comes back at the end for the pages whose copy could not be lent the first time: for a minute at most, or for the time given by `WECRAWL_BATCH_WAIT` (in seconds, 0 for not at all).
+- **Internet Archive**: half as many requests for most pages, unanswered connections are hung up on and called again (one at a time), its robots.txt is remembered for a day, and it is left alone for a minute when it stays silent.
+- **"Too many requests"** (HTTP 429, or 503 with a delay): one more try after the time the site asks for, when that is ten seconds or less.
+- **A connection closed without a word** is tried once with the browser, as an HTTP 403 already was.
+- **Text carried as data**: when a page displays next to nothing, the text it holds in a JSON block is read, and a warning says so. Text that gives orders to an AI is left out.
+- **Share buttons**: an address ending in `?share=facebook` is read as the page itself.
+- **Proxies that only open tunnels**: plain `http://` pages now work behind them.
+
+### Fixes
+
+- Reading many pages in one run no longer prints a warning about event listeners.
+
 ## 2.1.0 - 2026-12-25
 
 WE-CRAWL 2.1 reads office documents, saves a whole site and picks up where it stopped, says what changed on a page, and plugs into the AI programs you already have. Still free, still local, still no npm dependencies and no account.

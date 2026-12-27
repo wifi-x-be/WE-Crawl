@@ -369,6 +369,29 @@ describe('what is never sent', () => {
 });
 
 describe('an archive that is slow, down or wrong', () => {
+  it('a robots.txt of the archive that does not answer does not cost the copy', async () => {
+    const TS = '20240315101500';
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://archive');
+      if (url.pathname === '/robots.txt') return; // never answers
+      const index = url.pathname === '/cdx/search/cdx';
+      res.writeHead(200, { 'content-type': index ? 'application/json' : 'text/html' });
+      res.end(index ? JSON.stringify([['timestamp', 'original', 'mimetype'], [TS, LIVE, 'text/html']]) : (COPY.body ?? COPY));
+    });
+    await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const site = { base: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close(); } };
+    const before = LIMITS.robots;
+    LIMITS.robots = 200;
+    try {
+      forgetArchive();
+      const started = Date.now();
+      await withEnv(using(site), async () => {
+        assert.ok(await archiveFallback(LIVE, OPTS(), { error: err('http_error', 404) }));
+      });
+      assert.ok(Date.now() - started < 2500);
+    } finally { LIMITS.robots = before; await site.close(); closeConnections(); }
+  });
+
   it('a timeout inside the cap gives null within the cap', async () => {
     const sockets = new Set();
     const server = http.createServer(() => { /* never answers */ });

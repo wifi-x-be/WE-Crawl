@@ -98,6 +98,8 @@ function inline(n, ctx) {
     case 'wecrawl-math': return mathOf(n, ctx, false);
     case 'img': return image(n, ctx);
     case 'picture': { const img = n.children.find((c) => c.tag === 'img'); return img ? image(img, ctx) : ''; }
+    // A button is a box of its own: two in a row are never one word.
+    case 'button': { const s = inlineChildren(n, ctx).trim(); return s ? ` ${s} ` : ''; }
     case 'a': return link(n, ctx);
     case 'strong': case 'b': {
       if (ctx.bold) return inlineChildren(n, ctx);

@@ -186,7 +186,8 @@ const within = (promise, ms) => new Promise((resolve) => {
    does not: a script that has finished ends at once, and its browser is closed on the way out. */
 function hold(b, on) {
   for (const h of [b.child, b.child.stderr, b.child.stdio[3], b.child.stdio[4], b.socket]) {
-    try { if (h) { if (on) h.ref(); else h.unref(); } } catch { /* closed already */ }
+    // (A pipe that has closed has no handle left: ref() would add one more listener to it at every page.)
+    try { if (h && h._handle !== null) { if (on) h.ref(); else h.unref(); } } catch { /* closed already */ }
   }
 }
 

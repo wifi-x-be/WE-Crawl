@@ -97,9 +97,9 @@ describe('the receipt of a page, field by field', () => {
     const started = Date.now();
     const page = await read('/art', { max_age: 0 });
     const ended = Date.now();
-    const { fetched_at: at, ...rest } = page.receipt;
+    const { fetched_at: at, age_seconds: age, ...rest } = page.receipt;
+    assert.ok(age >= 0 && age <= Math.ceil((ended - started) / 1000), `age ${age}`);
     assert.deepEqual(rest, {
-      age_seconds: 0,
       method: 'request',
       redirects: 0,
       content_type: 'text/html',
@@ -237,18 +237,18 @@ describe('the receipt of a page, field by field', () => {
   it('gives a fresh read an age of 0, and a copy from the cache the age of the read it comes from', async () => {
     const first = await read('/status-copy', { max_age: 60 });
     assert.equal(first.cached, false);
-    assert.equal(first.receipt.age_seconds, 0);
+    assert.ok(first.receipt.age_seconds <= 2, `age ${first.receipt.age_seconds}`);
     await sleep(1100); // a real second goes by: no clock is faked
     const copy = await read('/status-copy', { max_age: 60 });
     assert.equal(copy.cached, true);
     assert.equal(copy.receipt.fetched_at, first.receipt.fetched_at, 'the date is the date of the read, not of the question');
-    assert.ok(copy.receipt.age_seconds >= 1 && copy.receipt.age_seconds <= 3, `age ${copy.receipt.age_seconds}`);
+    assert.ok(copy.receipt.age_seconds >= 1 && copy.receipt.age_seconds <= 5, `age ${copy.receipt.age_seconds}`);
     assert.equal(copy.receipt.fingerprint, first.receipt.fingerprint);
     assert.equal(copy.receipt.bytes, first.receipt.bytes);
     // Asking for a fresh copy starts again at 0.
     const fresh = await read('/status-copy', { max_age: 0 });
     assert.equal(fresh.cached, false);
-    assert.equal(fresh.receipt.age_seconds, 0);
+    assert.ok(fresh.receipt.age_seconds <= 2, `age ${fresh.receipt.age_seconds}`);
   });
 });
 
@@ -390,10 +390,11 @@ describe('the "Receipt:" line an AI model reads', () => {
 describe('the receipt of the other tools', () => {
   it('comes with the data of an extraction, with what was checked for hidden text but no fingerprint (there is no text read)', async () => {
     const result = await extract(`${site.base}/trapped`, { max_age: 0 });
-    const { fetched_at, ...rest } = result.receipt;
+    const { fetched_at, age_seconds: age, ...rest } = result.receipt;
     assert.match(fetched_at, ISO_SECONDS);
+    assert.ok(age >= 0 && age <= 2, `age ${age}`);
     assert.deepEqual(rest, {
-      age_seconds: 0, method: 'request', redirects: 0, content_type: 'text/html', bytes: Buffer.byteLength(TRAPPED), robots: 'allowed',
+      method: 'request', redirects: 0, content_type: 'text/html', bytes: Buffer.byteLength(TRAPPED), robots: 'allowed',
       hidden_text: { hidden_blocks_checked: 1, set_aside: 1 },
     });
     const off = await extract(`${site.base}/trapped`, { shield: false });

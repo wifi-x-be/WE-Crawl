@@ -11,6 +11,7 @@ import tls from 'node:tls';
 import zlib from 'node:zlib';
 import { WecrawlError } from './errors.js';
 import { decodeHtmlBytes } from './charset.js';
+import { cacheGet, cacheSet } from './cache.js';
 import { config, DEFAULT_UA, MOBILE_UA, ROBOTS_TOKEN } from './config.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -366,16 +367,27 @@ class TunnelAgent extends https.Agent {
   }
 }
 
+/** The same for a plain http:// site, behind a proxy that only opens tunnels and relays no plain request. */
+class PlainTunnelAgent extends http.Agent {
+  constructor(proxy, options) { super(options); this.proxy = proxy; }
+
+  createConnection(options, callback) {
+    openTunnel(this.proxy, bare(options.host || options.hostname), options.port || 80).then((socket) => callback(null, socket), (e) => callback(e));
+  }
+}
+
+const tunnelOnly = new Set(); // the proxies that were seen to refuse a plain request and to open a tunnel for it
+
 function proxyAgent(proxy, kind) {
   const key = proxy.href;
-  if (!proxyAgents.has(key)) proxyAgents.set(key, { plain: new http.Agent(AGENT_OPTIONS), tunnel: new TunnelAgent(proxy, AGENT_OPTIONS) });
+  if (!proxyAgents.has(key)) proxyAgents.set(key, { plain: new http.Agent(AGENT_OPTIONS), tunnel: new TunnelAgent(proxy, AGENT_OPTIONS), plainTunnel: new PlainTunnelAgent(proxy, AGENT_OPTIONS) });
   return proxyAgents.get(key)[kind];
 }
 
 /** Close the connections kept open for reuse. Call it before the process exits when it must end at once. */
 export function closeConnections() {
   for (const a of Object.values(agents)) if (a) a.destroy();
-  for (const a of proxyAgents.values()) { a.plain.destroy(); a.tunnel.destroy(); }
+  for (const a of proxyAgents.values()) { a.plain.destroy(); a.tunnel.destroy(); a.plainTunnel.destroy(); }
   agents['http:'] = null;
   agents['https:'] = null;
   proxyAgents.clear();
@@ -485,6 +497,9 @@ function unpack(raw, encoding, cap, truncate) {
 // Failures that say the site cannot be reached at all (nothing listens, no route to it), as opposed to passing ones
 // (a reset, no answer in time). robots.txt reports them as they are: the page would fail the same way.
 const unreachable = new WeakSet();
+const cut = new WeakSet();
+/** Did the site close the connection in our face, without a word? A browser may still be let in, as with an HTTP 403. */
+export const wasCut = (e) => cut.has(e);
 const unreachableError = (message) => { const e = new WecrawlError('fetch_failed', message); unreachable.add(e); return e; };
 
 /** Turn whatever went wrong on the wire into a WecrawlError an AI agent can act on. */
@@ -499,7 +514,11 @@ export function networkError(err, url, route) {
   }
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return new WecrawlError('dns_failed', `Could not resolve "${host}".`);
   if (code === 'ECONNREFUSED') return unreachableError(`${host} refused the connection.`);
-  if (code === 'ECONNRESET' || code === 'EPIPE') return new WecrawlError('fetch_failed', `${host} closed the connection before answering in full.`);
+  if (code === 'ECONNRESET' || code === 'EPIPE') {
+    const e = new WecrawlError('fetch_failed', `${host} closed the connection before answering in full.`);
+    cut.add(e);
+    return e;
+  }
   if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH' || code === 'EADDRNOTAVAIL') return unreachableError(`${host} cannot be reached from this network (${code}).`);
   if (/^HPE_/.test(code)) return new WecrawlError('fetch_failed', `${host} sent an answer that is not valid HTTP (${code}).`);
   // A plain http:// server reached over https:// answers with bytes that are not a TLS record.
@@ -522,7 +541,7 @@ function exchange(url, o) {
     const host = bare(url.hostname);
     const { proxy, addresses } = o.route;
     const options = { method: o.method, headers: o.headers, signal: o.signal, maxHeaderSize: 65536 };
-    if (proxy && !secure) {
+    if (proxy && !secure && !o.tunnel && !tunnelOnly.has(proxy.href)) {
       // Plain HTTP through a proxy: the proxy is given the whole address.
       Object.assign(options, { host: bare(proxy.hostname), port: proxyPort(proxy), path: url.href, agent: proxyAgent(proxy, 'plain') });
       options.headers = { ...o.headers, host: url.host, ...proxyAuth(proxy) };
@@ -532,7 +551,7 @@ function exchange(url, o) {
         options.rejectUnauthorized = !o.insecure;
         if (!net.isIP(host)) options.servername = host;
       }
-      if (proxy) options.agent = proxyAgent(proxy, 'tunnel');
+      if (proxy) options.agent = proxyAgent(proxy, secure ? 'tunnel' : 'plainTunnel');
       else {
         options.agent = directAgent(url.protocol);
         options.lookup = pinnedLookup(addresses); // connect to what was checked, never resolve again
@@ -540,10 +559,20 @@ function exchange(url, o) {
       }
     }
     let answered = false;
+    let dial = null; // the wait for the connection itself, when the caller limits it
     let req;
     try { req = (secure ? https : http).request(options); } catch (e) { reject(e); return; }
+    if (o.dial) {
+      req.once('socket', (socket) => {
+        if (req.reusedSocket || !(socket.connecting || (secure && !socket.getProtocol?.()))) return;
+        dial = setTimeout(() => req.destroy(Object.assign(new Error('no connection'), { code: 'ETIMEDOUT', silentDial: true })), o.dial);
+        socket.once(secure ? 'secureConnect' : 'connect', () => clearTimeout(dial));
+      });
+      req.once('close', () => clearTimeout(dial));
+    }
     req.once('response', (res) => {
       answered = true;
+      clearTimeout(dial);
       o.state.phase = 'finish answering';
       const status = res.statusCode || 0;
       if (status >= 300 && status < 400 && res.headers.location) { // a redirect: its body is of no use
@@ -567,14 +596,15 @@ function exchange(url, o) {
  * allowed list, address guard, and a connection pinned to the address that passed the guard.
  * Options: timeout, maxBytes, headers (sent to the first site only), mobile, accept, maxRedirects,
  * onRedirect, method, body, truncate (keep the first maxBytes instead of failing), insecure
- * (accept an invalid certificate), trusted (an address the person running WECRAWL configured).
+ * (accept an invalid certificate), redial ({ after, times }: hang up on a connection that is not made within
+ * `after` ms and call again, one call at a time, at most `times` more), trusted (an address the person running WECRAWL configured).
  * @returns {Promise<{url:string,status:number,headers:Record<string,string>,contentType:string,body:Buffer,redirects:string[],truncated:boolean,text:()=>string}>}
  */
 export async function httpGet(input, opts = {}) {
   const {
     timeout = config.timeout, maxBytes = config.maxBytes, headers = {}, mobile = false,
     accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7',
-    maxRedirects = 10, onRedirect = null, truncate = false, insecure = false, trusted = false,
+    maxRedirects = 10, onRedirect = null, truncate = false, insecure = false, trusted = false, redial = null,
   } = opts;
   let method = (opts.method || 'GET').toUpperCase();
   let body = opts.body;
@@ -613,14 +643,23 @@ export async function httpGet(input, opts = {}) {
       const cookies = jar.get(url.host);
       if (cookies && cookies.size) h.cookie = [h.cookie, ...[...cookies].map(([k, v]) => `${k}=${v}`)].filter(Boolean).join('; ');
       state.phase = 'answer';
-      const o = { method, headers: h, body, route, signal: controller.signal, insecure, maxBytes, truncate, state };
+      const o = { method, headers: h, body, route, signal: controller.signal, insecure, maxBytes, truncate, state, dial: redial ? redial.after : 0 };
       let res;
       try {
         try {
           res = await exchange(url, o);
         } catch (e) {
-          if (!e || !e.staleConnection || controller.signal.aborted) throw e;
-          res = await exchange(url, o);
+          if (!e || !(e.staleConnection || e.silentDial) || controller.signal.aborted) throw e;
+          for (let left = e.silentDial ? redial.times : 1; ; left--) {
+            try { res = await exchange(url, o); break; } catch (again) {
+              if (!(again && again.silentDial) || left <= 1 || controller.signal.aborted) throw again;
+            }
+          }
+        }
+        if ((res.status === 501 || res.status === 405) && route.proxy && url.protocol === 'http:' && !tunnelOnly.has(route.proxy.href)) {
+          // This is what a proxy that only opens tunnels says to a plain request. If it opens one, the site itself answers.
+          const own = await exchange(url, { ...o, tunnel: true }).catch(() => null);
+          if (own) { res = own; tunnelOnly.add(route.proxy.href); }
         }
         if (res.raw.length) {
           const encodings = String(res.headers['content-encoding'] || '').toLowerCase().split(',').map((s) => s.trim())
@@ -834,7 +873,7 @@ export function getRobots(origin, opts = {}) {
   if (hit && Date.now() - hit.t < hit.ttl) return hit.promise;
   const entry = { t: Date.now(), ttl: 3600000, promise: null };
   const ask = (timeout) => httpGet(origin + '/robots.txt', {
-    timeout, maxBytes: 1024 * 1024, truncate: true, accept: 'text/plain,*/*;q=0.5', insecure: !!opts.insecure,
+    timeout, maxBytes: 1024 * 1024, truncate: true, accept: 'text/plain,*/*;q=0.5', insecure: !!opts.insecure, redial: opts.redial,
   });
   entry.promise = (async () => {
     let res = null;
@@ -860,6 +899,9 @@ export function getRobots(origin, opts = {}) {
         fault = { reason: e instanceof WecrawlError && e.code === 'timeout' ? 'no answer in time' : 'the connection failed', ttl: 60000, waitMs: ROBOTS_TIMING.retryDelayMs };
       }
     };
+    // opts.keep: an answer is kept on this machine for a day (RFC 9309 allows it), for a site asked by many short runs.
+    const kept = opts.keep ? await cacheGet(`robots ${origin}`, 24 * 3600000) : null;
+    if (kept) return kept.value.rules === null ? ALLOW_ALL : parseRobots(kept.value.rules);
     await attempt(ROBOTS_TIMING.firstTimeoutMs);
     if (fault) {
       await pause(fault.waitMs);
@@ -867,8 +909,9 @@ export function getRobots(origin, opts = {}) {
     }
     if (fault) { entry.ttl = fault.ttl; return closedSite(fault.reason); }
     if (res.status < 100 || res.status > 599) return UNREADABLE;
-    if (res.status >= 200 && res.status < 300) return parseRobots(res.text());
-    return ALLOW_ALL;
+    const rules = res.status >= 200 && res.status < 300 ? res.text() : null;
+    if (opts.keep) await cacheSet(`robots ${origin}`, { rules }).catch(() => {});
+    return rules === null ? ALLOW_ALL : parseRobots(rules);
   })();
   if (robotsCache.size > 500) robotsCache.clear();
   robotsCache.set(key, entry);

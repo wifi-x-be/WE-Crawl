@@ -119,7 +119,9 @@ export function parseHTML(html) {
       i = gt + 1;
       const tag = m[1].toLowerCase();
       if (tag === 'br') { const p = stack[stack.length - 1]; p.children.push({ tag: 'br', attrs: Object.create(null), children: [], parent: p }); continue; }
-      for (let k = stack.length - 1; k > 0; k--) if (stack[k].tag === tag) { stack.length = k; break; }
+      // As in a browser, what is written after </body> still belongs to the page: the body stays open.
+      const stays = tag === 'body' || tag === 'html' ? 1 : 0;
+      for (let k = stack.length - 1; k > 0; k--) if (stack[k].tag === tag) { stack.length = tag === 'html' && stack[k + 1] && stack[k + 1].tag === 'body' ? k + 2 : k + stays; break; }
       continue;
     }
 
@@ -144,6 +146,7 @@ export function parseHTML(html) {
     if (e) { selfClosing = e[1] === '/'; i = TAG_END.lastIndex; }
     else { const gt = html.indexOf('>', i); i = gt < 0 ? n : gt + 1; }
 
+    if (tag === 'body' && stack.some((s) => s.tag === 'body')) continue; // a page has one body: a second tag adds nothing
     if (CLOSES_P.has(tag)) closeScoped(P_SCOPE);
     if (IMPLIED[tag]) closeScoped(IMPLIED[tag]);
 

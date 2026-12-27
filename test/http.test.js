@@ -393,7 +393,7 @@ describe('what goes wrong in the request', () => {
 
   it('answers an option it does not know with 400, the options it knows and the nearest one', async () => {
     const known = 'url, formats, only_main_content, include_tags, exclude_tags, render, wait_for, actions, mobile, max_length, start_index, section, query, ' +
-      'max_passages, max_tokens, links, known_fingerprint, shield, max_age, use_profile, full_page, fallback, timeout';
+      'max_passages, max_tokens, links, known_fingerprint, shield, max_age, use_profile, with_me, full_page, fallback, timeout';
     const status = `${site.base}/status`;
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, typo_option: 1 }), 400, 'invalid_argument'), `Unknown option "typo_option" for wecrawl_scrape. Known options: ${known}.`);
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, max_lenght: 50 }), 400, 'invalid_argument'),

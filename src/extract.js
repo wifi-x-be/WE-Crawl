@@ -136,10 +136,10 @@ export const NO_TEXT = new Set(['script', 'style', 'template', 'noscript', 'svg'
 const STOP_DESCENT = new Set(['p', 'ul', 'ol', 'dl', 'pre', 'blockquote', 'figure', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   'a', 'span', 'strong', 'em', 'b', 'i', 'code', 'details', 'summary', 'label', 'button', 'picture', 'video', 'audio']);
 const BAD_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary', 'search', 'dialog', 'alertdialog', 'menu',
-  'menubar', 'toolbar', 'tablist', 'alert', 'status', 'tooltip']);
+  'menubar', 'toolbar', 'alert', 'status', 'tooltip']);
 
 // Page furniture that is practically never content.
-export const STRONG = new RegExp('(?:^|[^a-z0-9])(?:cookies?|consent|gdpr|cmp|newsletter|popup|pop-up|modal|lightbox|advert\\w*|adsbygoogle|' +
+export const STRONG = new RegExp('(?:^|[^a-z0-9])(?:cookies?|consent|gdpr|cmp(?!-)|newsletter|popup|pop-up|modal|lightbox|advert\\w*|adsbygoogle|' +
   'ad-?(?:slot|unit|container|wrapper|banner|box|block)|ads|sponsor\\w*|paywall|breadcrumbs?|social-?share|share-?(?:buttons?|bar|tools?)|' +
   'sharing|disqus|outbrain|taboola|skip-?(?:link|to-content|nav)\\w*|navbar|nav-?bar|site-?nav\\w*|top-?nav|main-?nav\\w*|masthead|' +
   'site-?header|site-?footer|page-?footer|footer|sidebar|side-?bar|off-?canvas|drawer|toast|snackbar|sr-only|visually-?hidden|' +
@@ -183,9 +183,20 @@ export function measure(root) {
   return stats;
 }
 
+// Page builders call every block of the page a "widget": the word alone says nothing about a short text.
+const onlyBuilderName = (l) => !WEAK.test(l.replace(/(^|[^a-z0-9])widget(?=$|[^a-z0-9])/g, '$1'));
+// A name of furniture on a block of running text that also says it is the content ("product-accordion sidebar-content").
+const SAYS_CONTENT = /(?:^|[^a-z0-9])(?:product|accordion|description|details?|specs?|specifications?|tabs?|faq|article|body)(?:$|[^a-z0-9])/;
+const NEVER_TEXT = /cookie|consent|gdpr|newsletter|popup|pop-up|modal|footer|advert|share|sharing|breadcrumb|paywall|skip/;
+const holdsText = (l, s, density) => s.len >= 200 && density < 0.2 && SAYS_CONTENT.test(l) && !NEVER_TEXT.test(l);
+
+// The price of a product is often announced as a "status", so that a screen reader says it when it changes.
+const MONEY = /[$\u20ac\u00a3\u00a5]\s?\d|\d[\d.,]*\s?(?:[$\u20ac\u00a3\u00a5]|eur\b|usd\b|gbp\b|chf\b)/i;
 const hasTag = (node, tag) => !!find(node, (n) => n.tag === tag);
 const insideTag = (node, tags) => { for (let p = node.parent; p; p = p.parent) if (tags.has(p.tag)) return true; return false; };
 const CONTENT_PARENTS = new Set(['article', 'main']);
+/** Is this inside what the page itself calls its main part? */
+export const roleMain = (node) => { for (let p = node.parent; p; p = p.parent) if (p.tag === 'main' || p.tag === 'article' || (attr(p, 'role') || '').toLowerCase() === 'main') return true; return false; };
 
 /**
  * Strip page furniture from the tree (in place) and return the element that holds the real content.
@@ -212,14 +223,25 @@ export function mainContent(root) {
     if (hasTag(n, 'h1') && share > 0.05) return false;
     if (t === 'aside' || role === 'complementary') return !insideTag(n, CONTENT_PARENTS) || density > 0.5;
     if (t === 'header' || role === 'banner') return !insideTag(n, CONTENT_PARENTS) && (!hasTag(n, 'h1') || density > 0.4);
-    if (BAD_ROLES.has(role)) return true;
-    if (t === 'form') return s.len < 300 || !!find(n, (k) => k.tag === 'input' && /^(search|email|password)$/i.test(attr(k, 'type') || ''));
+    if (BAD_ROLES.has(role)) return !(role === 'status' && s.len >= 3 && MONEY.test(textOf(n)));
+    // A form with a message box, in the main part, is what the page is for: its questions are content.
+    if (t === 'form' && roleMain(n) && hasTag(n, 'textarea') && s.len >= 15 && !/comment|respond/.test(label(n))) return false;
+    if (t === 'form') { const entry = (re) => !!find(n, (k) => k.tag === 'input' && re.test(attr(k, 'type') || ''));
+      const fields = findAll(n, (k) => (k.tag === 'input' && !/^(?:hidden|submit|button|image|reset)$/i.test(attr(k, 'type') || '')) || k.tag === 'textarea' || k.tag === 'select').length;
+      if (fields >= 3 && s.len >= 40 && total - s.len < 3000 && !entry(/^(?:search|password)$/i) && !NEVER_TEXT.test(label(n))) return false;
+      return s.len < 300 || entry(/^(?:search|email|password)$/i); }
+    // A question to unfold, an offer, a plan: a button that carries a whole phrase says something.
+    if (t === 'button' && roleMain(n) && s.len >= 8 && /\s/.test(textOf(n).trim()) && attr(n, 'aria-expanded') === undefined && attr(n, 'aria-label') === undefined) return false;
     if (t === 'button') return s.len <= 30 && attr(n, 'aria-expanded') === undefined && attr(n, 'aria-controls') === undefined;
     if (t === 'body' || t === 'html' || t === 'main' || t === 'article') return false;
     const l = label(n);
     if (l.length > 1) {
-      if (STRONG.test(l)) return true;
-      if (!hub && WEAK.test(l) && (density > 0.4 || s.len < 200)) return true;
+      // A long running text inside the page's main part is the text, whatever its frame is called ("section-hero newsletter").
+      if (s.len >= 1500 && share >= 0.25 && density < 0.2 && (insideTag(n, CONTENT_PARENTS) || hasTag(n, 'article'))) return false;
+      if (STRONG.test(l)) return !holdsText(l, s, density) && !(/drawer|masthead/.test(l) && s.len >= 100 && density < (/masthead/.test(l) ? 0.35 : 0.2) && insideTag(n, CONTENT_PARENTS));
+      // Banners and slides of the main part often hold the only sentences a home page has.
+      if (/slide|carousel|promo|widget|banner|cta/.test(l) && !NEVER_TEXT.test(l) && roleMain(n) && s.len >= 60 && s.len - s.link >= 40 && density < 0.6 && !/related|recommend|also-?read|read-?next|popular|trending|most-?read|share|social|subscribe|signup|sign-?up/.test(l)) return false;
+      if (!hub && WEAK.test(l) && !(density < 0.1 && s.len >= 40 && SAYS_CONTENT.test(l) && !NEVER_TEXT.test(l) && insideTag(n, CONTENT_PARENTS)) && (density > 0.4 || (s.len < 200 && !(density < 0.1 && s.len >= 60 && insideTag(n, CONTENT_PARENTS)) && !onlyBuilderName(l)))) return true;
     }
     return false;
   };

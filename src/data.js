@@ -5,9 +5,9 @@
 import { parseHTML, compileSelector, findAll, find, attr, textOfBlocks, serialize } from './html.js';
 import { toMarkdown } from './markdown.js';
 import { structuredOf, linksOf, baseOf, deeperThan } from './extract.js';
-import { fetchPage, scrapeOptions, receiptOf } from './scrape.js';
+import { fetchPage, pageFromPerson, personCanHelp, scrapeOptions, receiptOf } from './scrape.js';
 import { shieldTree, shieldMetadata, shieldValues, cleanDeep, readsLikeOrders, visibleOrders, shieldWarning } from './shield.js';
-import { WecrawlError } from './errors.js';
+import { WecrawlError, describeError } from './errors.js';
 import { stateOf, microdataOf, recordsOf, metaTagsOf } from './records.js';
 import { fillSchema } from './schema.js';
 
@@ -130,7 +130,11 @@ export async function extract(url, options = {}) {
   const plan = options.fields != null ? planFields(options.fields) : null; // checked whole before the site is asked anything
 
   const so = scrapeOptions({ ...options, formats: ['raw_html'] });
-  const page = await fetchPage(url, so);
+  let page;
+  try { page = await fetchPage(url, so); } catch (e) {
+    if (!so.withMe || !personCanHelp(e)) throw e;
+    try { page = await pageFromPerson(url, so, e); } catch (p) { e.message = `${e.message} ${describeError(p).message}`; throw e; }
+  }
   const out = { url: page.url, status: page.status, title: '', rendered: !!page.rendered, cached: !!page.cached };
   const warnings = [...(page.warnings || [])];
 

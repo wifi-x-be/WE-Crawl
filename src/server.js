@@ -140,7 +140,7 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
       // A client that hangs up stops the work: a crawl reads no more pages once the connection is gone.
       const stop = new AbortController();
       res.once('close', () => { if (!res.writableFinished) stop.abort(); });
-      const { data, text } = await callTool(name, args, { signal: stop.signal });
+      const { data, text } = await callTool(name, args, { signal: stop.signal, server: true });
       if (stop.signal.aborted) return;
       // An empty page is not a success for a program either: success false, with the page result still there.
       const empty = emptyPageOf(name, data);

@@ -157,6 +157,21 @@ Avec `--json`, le même reçu arrive sous forme de données (raccourci ici) :
 
 ---
 
+## Nouveau dans la 2.2
+
+- **Une page refuse les robots ? C'est toi qui l'ouvres.** Avec `--with-me` (ou `with_me` pour un agent), une page refusée s'ouvre dans ton navigateur de tous les jours. Tu passes la vérification s'il y en a une, tu sélectionnes tout et tu copies (Ctrl+A, Ctrl+C), et WE-CRAWL lit ce que tu as copié. Rien n'est automatisé, rien n'est déguisé, aucun CAPTCHA n'est résolu à ta place. Il ne lit qu'une copie faite après sa demande, venant du site demandé, et ne la garde jamais dans le cache. Le reçu indique `person`.
+- **Plus de texte de la page.** Le chapeau, les légendes de photos, les secondes sections, les fiches produits et les formulaires de réservation, qui restaient à côté du texte principal, sont maintenant lus avec lui. Les blocs de texte des créateurs de sites ne sont plus pris pour des bandeaux de cookies.
+- **Une deuxième bibliothèque publique.** Quand Internet Archive n'a pas de copie utilisable, WE-CRAWL cherche dans Common Crawl, qui publie environ une fois par mois une copie datée d'une grande partie du web. Gratuit, sans compte, rien à régler. Le résultat dit de quelle bibliothèque il vient, et de quel jour.
+- **Plus souvent une copie datée.** Internet Archive laisse certaines connexions sans réponse et freine ceux qui demandent trop : WE-CRAWL lui pose maintenant deux fois moins de questions, raccroche et rappelle, et la laisse tranquille une minute quand elle se tait. Une copie porte toujours sa date.
+- **Il dit son nom.** Une page qui refuse la demande habituelle est redemandée une fois sous le seul nom `WECRAWL/<version>`. Certains sites laissent entrer un programme qui dit clairement ce qu'il est. Un site qui refuse encore a refusé.
+- **La fiche d'un article scientifique.** Quand un article ne peut pas être lu et que personne n'en a de copie, tu reçois sa fiche publique (titre, auteurs, résumé), annoncée comme une fiche et non comme la page.
+- **Une longue liste revient chercher ce qui manquait.** Un lot redemande à la fin les copies que la bibliothèque n'a pas pu prêter tout de suite (`WECRAWL_BATCH_WAIT`).
+- **Lit plus de pages** : un site qui dit « plus tard » est redemandé une fois, poliment ; le texte qu'une boutique envoie sous forme de données est retrouvé ; les pages `http://` passent derrière un proxy qui n'ouvre que des tunnels.
+
+```bash
+wecrawl scrape https://example.com/article --with-me
+```
+
 ## Nouveau dans la 2.1
 
 - **Les documents se lisent comme les pages.** Word, Excel, PowerPoint et OpenDocument sortent en Markdown, avec leurs titres, leurs listes et leurs tableaux. Des PDF qui perdaient une lettre sur deux sont lus en entier.
@@ -171,7 +186,7 @@ Ce que la 2.1 ne change pas : elle lit à peu près autant de pages web que la 2
 
 ## Nouveau dans la 2.0
 
-- **Lit plus de pages.** Une page qui revient vide est relue dans le navigateur. Le navigateur attend le texte qui arrive tard, fait défiler les listes sans fin, ouvre les blocs fermés, lit les cadres, et attend une vérification « Just a moment... » qui se lève toute seule (il n'en résout jamais). Quand la page en ligne ne se lit pas du tout, tu reçois la copie datée d'Internet Archive, bien signalée (`fallback: "none"` pour rester sur la page en ligne).
+- **Lit plus de pages.** Une page qui revient vide est relue dans le navigateur. Le navigateur attend le texte qui arrive tard, fait défiler les listes sans fin, ouvre les blocs fermés, lit les cadres, et attend une vérification « Just a moment... » qui se lève toute seule (il n'en résout jamais). Quand la page en ligne ne se lit pas du tout, tu reçois la copie datée d'une bibliothèque publique (Internet Archive, puis Common Crawl), bien signalée (`fallback: "none"` pour rester sur la page en ligne).
 - **Un texte plus juste.** Le contenu principal est choisi parmi plusieurs candidats (bloc le plus dense, `<main>` / `<article>`, fil de forum, le JSON-LD de la page), et le reçu dit lequel a gagné. Les tableaux gardent leur forme, les maths sortent en TeX.
 - **Des réponses à la taille d'un agent.** `max_tokens` fait tenir la réponse dans un budget de jetons, `links` choisit des liens dans le texte, des références numérotées ou aucun lien, et chaque résultat dit si la page était `ok`, maigre (`thin`), vide (`empty`), derrière une connexion ou seulement un bandeau cookies.
 - **Une recherche avec des sources, toujours sans clé.** Wikipedia, Wikidata, arXiv, OpenAlex, Crossref, GitHub, npm, PyPI, Hacker News et Marginalia, choisies d'après ta question, avec les moteurs web derrière.
@@ -290,6 +305,8 @@ Les réglages sont des variables d'environnement. Les principales :
 | `WECRAWL_CACHE_TTL` | Durée de conservation d'une page dans le cache, en secondes (3600 par défaut). |
 | `WECRAWL_HOME` | Où WE-CRAWL range ses fichiers (`~/.wecrawl` par défaut). |
 | `WECRAWL_PROXY` | Fait passer tout le trafic par ce proxy HTTP. |
+| `WECRAWL_PERSON_WAIT` | Combien de temps `--with-me` attend ta copie, en secondes (120 par défaut). |
+| `WECRAWL_BATCH_WAIT` | Quand une bibliothèque publique prête ses copies lentement, combien de temps un lot revient les chercher à la fin, en secondes (60 par défaut, 0 pour ne pas revenir). Pour une longue liste, 240 ouvre plus de pages. |
 | `WECRAWL_SEARXNG_URL` | Utilise ta propre instance SearXNG pour la recherche web. |
 | `WECRAWL_ALLOWED_HOSTS` | Ne lit que ces sites, par exemple `docs.python.org, *.github.com`. |
 | `WECRAWL_IGNORE_ROBOTS=1` | N'applique pas `robots.txt`, pour des pages que tu as le droit de lire. |

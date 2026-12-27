@@ -27,6 +27,19 @@ describe('a page with a very large head', () => {
   it('a real check page is still recognised', () => {
     assert.equal(wallOf(CHECK), 'Cloudflare');
   });
+
+  it('a page that says "you have been blocked" is a refusal, even copied by a person without its title', () => {
+    const copied = '<h1>Sorry, you have been blocked</h1><h2>You are unable to access example.org</h2><p>This website is using a security service to protect itself from online attacks.</p>';
+    assert.notEqual(wallOf(`<html><head></head><body>${copied}</body></html>`), '');
+    assert.equal(wallOf(`<html><head><title>Help</title></head><body><main><h1>Sorry, you have been blocked: what it means</h1><p>${ARTICLE}</p></main></body></html>`), '');
+  });
+
+  it('the waiting page of Anubis is a check, a page that talks about Anubis is not', () => {
+    const check = '<!doctype html><html><head><title>Making sure you are not a bot!</title><script id="anubis_challenge" type="application/json">{}</script></head>' +
+      '<body><h1>Loading...</h1><p>This site uses Anubis, a tool which filters out harmful bots.</p></body></html>';
+    assert.equal(wallOf(check), 'Anubis');
+    assert.equal(wallOf(`<html><head><title>Anubis explained</title></head><body><main><h1>Anubis</h1><p>${ARTICLE}</p></main></body></html>`), '');
+  });
 });
 
 let site;

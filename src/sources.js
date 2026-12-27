@@ -172,10 +172,10 @@ const arxiv = {
 const ARXIV_STOP = new Set('a an and are as at be by for from how in is it of on or the to was what when where which who why with all'.split(' '));
 
 // OpenAlex keeps abstracts as an inverted index: word -> positions.
-function abstractOf(index, max = 300) {
+function abstractOf(index, max = 300, upTo = 120) {
   if (!index || typeof index !== 'object') return '';
   const words = [];
-  for (const [w, at] of Object.entries(index)) for (const p of at) if (p < 120) words[p] = w;
+  for (const [w, at] of Object.entries(index)) for (const p of at) if (p < upTo) words[p] = w;
   return cut(clean(words.filter(Boolean).join(' ')), max);
 }
 
@@ -291,6 +291,38 @@ const marginalia = {
     return (data.results || []).map((r) => ({ title: plainText(r.title || r.url), url: web(r.url), snippet: plainText(r.description || '') }));
   },
 };
+
+/** The paragraphs of an abstract, without its markup. */
+const paragraphs = (xml) => String(xml || '').replace(/<(?:jats:)?title>\s*abstract\s*<\/(?:jats:)?title>/gi, '').split(/<\/(?:jats:)?(?:p|title|sec)>/i).map(plainText).filter(Boolean);
+
+/**
+ * The public record of one paper, by DOI or by exact title: Crossref (what the publisher deposited), then OpenAlex.
+ * @param {{doi?: string, title?: string}} paper
+ * @param {(title: string) => boolean} sameTitle is this the title that was looked for? (only asked without a DOI)
+ * @returns {Promise<{title, authors: string[], venue, date, doi, abstract: string[]|null, source, proof}|null>}
+ */
+export async function paperRecord({ doi, title }, sameTitle) {
+  if (doi) {
+    const path = doi.split('/').map(enc).join('/');
+    const data = await fetchJson(`https://api.crossref.org/works/${path}`, { okStatus: [404] }).catch(() => null);
+    const w = data && data.message;
+    const abstract = w ? paragraphs(w.abstract) : [];
+    if (abstract.length) {
+      const r = crossrefRecord(w);
+      return { title: r.title, authors: r.authors, venue: r.extra.venue, date: r.date, doi: w.DOI || doi, abstract, source: 'Crossref', proof: `https://api.crossref.org/works/${path}` };
+    }
+  }
+  const data = doi ? await fetchJson(`https://api.openalex.org/works/doi:${doi.split('/').map(enc).join('/')}`, { okStatus: [404] })
+    : await fetchJson(`https://api.openalex.org/works?search=${enc(title)}&per-page=5`);
+  const w = doi ? data : ((data && data.results) || []).find((x) => sameTitle(plainText(x.display_name || x.title)));
+  if (!w) return null;
+  const said = abstractOf(w.abstract_inverted_index, 20000, 5000);
+  return {
+    title: plainText(w.display_name || w.title), authors: names((w.authorships || []).map((a) => a.author && a.author.display_name)),
+    venue: plainText((w.primary_location && w.primary_location.source && w.primary_location.source.display_name) || ''), date: isoDate(w.publication_date || w.publication_year),
+    doi: String(w.doi || '').replace(/^https?:\/\/doi\.org\//i, '') || undefined, abstract: said ? [said] : null, source: 'OpenAlex', proof: web(w.id),
+  };
+}
 
 export const SOURCES = Object.fromEntries([wikipedia, wikidata, arxiv, openalex, crossref, github, npm, pypi, hn, marginalia].map((s) => [s.name, s]));
 export const SOURCE_NAMES = Object.keys(SOURCES);

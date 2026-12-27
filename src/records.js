@@ -5,7 +5,7 @@
 //   metaTagsOf   every <meta> tag as one flat object
 // Page code is never evaluated: a state assigned in a script is read only when it is a strict JSON literal, found by
 // counting brackets and skipping strings, then handed to JSON.parse.
-import { findAll, find, attr, textOf, textOfBlocks, walk } from './html.js';
+import { parseHTML, findAll, find, attr, textOf, textOfBlocks, walk } from './html.js';
 import { deeperThan } from './extract.js';
 import { parseNumber, parseRange, currencyOf, isoDate } from './schema.js';
 
@@ -129,6 +129,40 @@ export function stateOf(root) {
     }
   }
   return out;
+}
+
+const BLOCK_HTML = /<(?:p|h[1-6]|ul|ol|li|table|div|article|section)\b[^>]{0,2000}>/i;
+
+/**
+ * The longest piece of HTML a page carries in one of its JSON blocks (a product description, an article kept for a script
+ * to show), or null: { source, html }. accept(text) may turn a piece down.
+ */
+export function carriedText(root, accept = () => true) {
+  const pieces = [];
+  let looked = 0;
+  for (const script of findAll(root, (n) => n.tag === 'script')) {
+    const type = (attr(script, 'type') || '').toLowerCase();
+    if (!/json/.test(type) || /ld\+json/.test(type)) continue;
+    const raw = scriptText(script);
+    if (!raw.trim() || raw.length > MOST_BYTES) continue;
+    let data;
+    try { data = JSON.parse(raw); } catch { continue; }
+    const id = attr(script, 'id');
+    const source = id ? `script#${id}` : 'script[type="application/json"]';
+    const todo = [data];
+    while (todo.length && looked < MOST_NODES) {
+      const v = todo.pop();
+      looked++;
+      if (typeof v === 'string') { if (v.length >= 300 && BLOCK_HTML.test(v)) pieces.push({ source, html: v }); }
+      else if (v && typeof v === 'object') for (const inner of Object.values(v)) todo.push(inner);
+    }
+  }
+  pieces.sort((a, b) => b.html.length - a.html.length);
+  for (const piece of pieces.slice(0, 5)) {
+    const text = squash(textOfBlocks(parseHTML(piece.html)));
+    if (text.length >= 300 && accept(text)) return piece;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------

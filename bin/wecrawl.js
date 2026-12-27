@@ -57,6 +57,7 @@ scrape
   --start-index <n>    start at this character of the page text, to read a long page in several parts
   --timeout <ms>       time limit for the page, in milliseconds (default 30000)
   --profile            use the signed-in profile made with "wecrawl login"
+  --with-me            if the site refuses: open the page in your own browser, and read it once you copy it
   --include-tag <css>  keep only the parts that match (repeatable)
   --exclude-tag <css>  remove the parts that match (repeatable)
 
@@ -70,7 +71,7 @@ hidden text (scrape, crawl, extract)
   Text that visitors of a page cannot see and that reads like orders to an AI is set aside and reported.
   --hidden-text        also print what was set aside (scrape)
   --no-shield          switch this check off
-  --no-archive         never fall back to the Internet Archive copy when the live page cannot be read (scrape)
+  --no-archive         never fall back to the dated copy of a public archive when the live page cannot be read (scrape)
 
 search
   --limit <n>  --engine <auto|duckduckgo|bing|startpage|searxng|brave>
@@ -125,7 +126,7 @@ setup
 Settings are environment variables (WECRAWL_BROWSER_PATH, WECRAWL_CACHE_TTL, WECRAWL_SEARXNG_URL...):
 see the README. Home page: https://github.com/wifi-x-be/WE-Crawl`;
 
-const BOOLEAN = new Set(['json', 'fresh', 'full', 'mobile', 'profile', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
+const BOOLEAN = new Set(['json', 'fresh', 'full', 'mobile', 'profile', 'with-me', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
   'outline', 'hidden-text', 'no-shield', 'no-archive', 'whole', 'log', 'resume', 'exit-code', 'dry-run', 'yes', 'remove', 'local', 'force']);
 const REPEATABLE = new Set(['include', 'exclude', 'field', 'section', 'include-tag', 'exclude-tag']);
 
@@ -180,8 +181,15 @@ function write(flags, text) {
   } else process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
 }
 
+/** with_me: what the person has to do, said where they are looking. */
+function tellPerson({ step, url, why, keys, seconds }) {
+  process.stderr.write(step === 'open'
+    ? `This site refuses programs, so the page opens in your own browser:\n  ${url}\nWhen you see it, click on the page, then ${keys.join(' and ')}. WECRAWL reads your copy (waiting ${seconds} s).\n`
+    : `Not yet: ${why}. On the page itself: ${keys.join(' and ')}.\n`);
+}
+
 async function run(name, args, flags) {
-  const { data, text } = await callTool(name, drop(args));
+  const { data, text } = await callTool(name, drop(args), { onWait: tellPerson });
   write(flags, flags.json ? JSON.stringify(data, null, 2) : text);
   return data;
 }
@@ -276,7 +284,7 @@ async function main() {
         section: flags.section, query: flags.query, max_passages: num(flags.passages, 'passages'), known_fingerprint: flags.known,
         shield: flags['no-shield'] ? false : undefined,
         fallback: flags['no-archive'] ? 'none' : undefined,
-        use_profile: flags.profile || undefined, full_page: flags['full-page'] || undefined, timeout: num(flags.timeout, 'timeout'),
+        use_profile: flags.profile || undefined, with_me: flags['with-me'] || undefined, full_page: flags['full-page'] || undefined, timeout: num(flags.timeout, 'timeout'),
         max_age: maxAge(flags),
       }, flags);
       if (flags.screenshot && data.screenshot) {
@@ -361,7 +369,7 @@ async function main() {
       }
       // Object.fromEntries and not fields[name] = ...: a field the person calls "__proto__" stays a field like any other.
       await run('wecrawl_extract', { url: target, fields: fields.length ? Object.fromEntries(fields) : undefined, include: list(flags.include), render: flags.render,
-        wait_for: flags['wait-for'], use_profile: flags.profile || undefined, shield: flags['no-shield'] ? false : undefined, max_age: maxAge(flags) }, flags);
+        wait_for: flags['wait-for'], use_profile: flags.profile || undefined, with_me: flags['with-me'] || undefined, shield: flags['no-shield'] ? false : undefined, max_age: maxAge(flags) }, flags);
       return 0;
     }
     default:

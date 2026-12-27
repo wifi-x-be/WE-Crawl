@@ -305,9 +305,9 @@ describe('the lines above a page', () => {
 
   it('says so when the browser read what the plain request could not, even when the page is ok', () => {
     const h = head({ ...base, rendered: true, outcome: { code: 'ok', via: 'browser', escalated: true, chars: 900, reason: '' } });
-    assert.match(h, /\nOutcome: ok \(read with the browser after the plain request came back empty\)\n/);
+    assert.match(h, /\nOutcome: ok \(read with the browser after the plain request brought little text\)\n/);
     const h2 = head({ ...base, rendered: true, outcome: { code: 'thin', via: 'browser', escalated: true, chars: 100, reason: 'Short.' } });
-    assert.match(h2, /\nOutcome: thin - Short\. \(read with the browser after the plain request came back empty\)\n/);
+    assert.match(h2, /\nOutcome: thin - Short\. \(read with the browser after the plain request brought little text\)\n/);
   });
 
   it('says when the text is an archived copy, with the date, what the live page answered and the snapshot', () => {
@@ -476,12 +476,12 @@ describe('what an agent pays for the tool list', () => {
   it('still lists every parameter and default', () => {
     const props = (name) => Object.keys(tool(name).inputSchema.properties);
     assert.deepEqual(props('wecrawl_scrape'), ['url', 'formats', 'only_main_content', 'include_tags', 'exclude_tags', 'render', 'wait_for', 'actions', 'mobile',
-      'max_length', 'start_index', 'section', 'query', 'max_passages', 'max_tokens', 'links', 'known_fingerprint', 'shield', 'max_age', 'use_profile', 'full_page', 'fallback', 'timeout']);
+      'max_length', 'start_index', 'section', 'query', 'max_passages', 'max_tokens', 'links', 'known_fingerprint', 'shield', 'max_age', 'use_profile', 'with_me', 'full_page', 'fallback', 'timeout']);
     assert.ok(props('wecrawl_crawl').includes('max_tokens') && props('wecrawl_crawl').includes('links'));
     assert.ok(props('wecrawl_batch_scrape').includes('max_tokens') && props('wecrawl_batch_scrape').includes('links'));
     const defaults = (name) => Object.fromEntries(Object.entries(tool(name).inputSchema.properties).filter(([, v]) => v.default !== undefined).map(([k, v]) => [k, v.default]));
     assert.deepEqual(defaults('wecrawl_scrape'), { formats: ['markdown'], only_main_content: true, render: 'auto', mobile: false, max_length: 40000, start_index: 0, max_passages: 8,
-      links: 'inline', shield: true, max_age: 3600, use_profile: false, full_page: false, fallback: 'archive', timeout: 30000 });
+      links: 'inline', shield: true, max_age: 3600, use_profile: false, with_me: false, full_page: false, fallback: 'archive', timeout: 30000 });
   });
 
   it('offers scroll_until_stable and its max_steps in actions', () => {

@@ -3,7 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { sandbox, startSite } from './helpers.js';
+import { sandbox, startSite, worked } from './helpers.js';
 
 sandbox();
 const { scrape, mapSite, outlineOf, passagesOf, htmlToMarkdown, pdfToText } = await import('../src/index.js');
@@ -29,21 +29,21 @@ describe('pages made to make WECRAWL work for minutes', () => {
 
   for (const name of Object.keys(PAGES)) {
     it(`reads "${name}" in a few seconds`, async () => {
-      const started = Date.now();
+      const started = worked();
       const page = await scrape(`${site.base}/${name}`, { render: 'never', formats: ['markdown', 'text', 'links', 'images', 'outline'] });
       assert.ok(page.url);
-      const took = Date.now() - started;
+      const took = worked() - started;
       assert.ok(took < LIMIT, `took ${took} ms`);
     });
   }
 
   it('finds the headings and the passages of a text with a very long run of spaces in a heading line', () => {
     const md = `# a${' '.repeat(6000)}x\n\ntext about the weather\n\n## Second ##\n\nmore`;
-    const started = Date.now();
+    const started = worked();
     const titles = outlineOf(md).map((s) => s.title);
     assert.equal(titles[1], 'Second');
     passagesOf(md, 'weather');
-    assert.ok(Date.now() - started < LIMIT, `took ${Date.now() - started} ms`);
+    assert.ok(worked() - started < LIMIT, `took ${worked() - started} ms`);
   });
 
   it('still turns bold text and closing tags into the same Markdown as before', () => {
@@ -62,9 +62,9 @@ describe('pages made to make WECRAWL work for minutes', () => {
     });
     base = map.base;
     try {
-      const started = Date.now();
+      const started = worked();
       const found = await mapSite(`${base}/`, { sitemap: 'only' });
-      assert.ok(Date.now() - started < LIMIT, `took ${Date.now() - started} ms`);
+      assert.ok(worked() - started < LIMIT, `took ${worked() - started} ms`);
       const urls = found.links.map((l) => l.url || l);
       assert.ok(urls.includes(`${base}/good`), JSON.stringify(urls));
       assert.ok(urls.includes(`${base}/second`), JSON.stringify(urls));
@@ -82,9 +82,9 @@ describe('pages made to make WECRAWL work for minutes', () => {
       objects.push(Buffer.from(`${4 + 2 * k} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${3 + 2 * k} 0 R >>\nendobj\n`));
     }
     const pdf = Buffer.concat([Buffer.from(parts[0]), ...objects, Buffer.from('trailer\n<< /Root 1 0 R /Size 20 >>\n%%EOF')]);
-    const started = Date.now();
+    const started = worked();
     const out = pdfToText(pdf);
     assert.ok(out.warnings.some((w) => /size limit/.test(w)), JSON.stringify(out.warnings));
-    assert.ok(Date.now() - started < 8000, `took ${Date.now() - started} ms`);
+    assert.ok(worked() - started < 8000, `took ${worked() - started} ms`);
   });
 });

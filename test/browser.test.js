@@ -524,7 +524,8 @@ describe('when the program that uses the browser ends', { skip: !INSTALLED && NO
         const next = child('finish', `${site.base}/scripted`);
         const end = await next.done;
         assert.equal(end.code, 0, next.err);
-        removed = await until(() => !fs.existsSync(leftover.folder), 8000);
+        // A program may end before it has looked at every folder: the next one goes on.
+        removed = await until(() => !fs.existsSync(leftover.folder) && !fs.existsSync(path.join(tmp, decoys.gone)), 8000);
       }
       assert.equal(removed, true, 'the profile of the killed program is still there');
       assert.equal(await until(() => !fs.existsSync(path.join(tmp, decoys.gone)), 30000), true, 'the profile of a program that is gone is removed');
