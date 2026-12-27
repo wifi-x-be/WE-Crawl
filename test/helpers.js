@@ -14,7 +14,7 @@ export const CLI = path.join(ROOT, 'bin', 'wecrawl.js');
 // Settings of the person running the tests that would change what the tests see.
 const SETTINGS = ['WECRAWL_ALLOWED_HOSTS', 'WECRAWL_NO_CACHE', 'WECRAWL_IGNORE_ROBOTS', 'WECRAWL_API_KEY', 'WECRAWL_LOG',
   'WECRAWL_SEARXNG_URL', 'SEARXNG_URL', 'WECRAWL_BRAVE_API_KEY', 'BRAVE_API_KEY', 'WECRAWL_USER_AGENT', 'WECRAWL_TIMEOUT', 'WECRAWL_MAX_BYTES',
-  'WECRAWL_CACHE_TTL', 'WECRAWL_LANGUAGE', 'WECRAWL_PORT', 'WECRAWL_HOST', 'WECRAWL_PROFILE_DIR', 'NO_PROXY'];
+  'WECRAWL_COUNT', 'WECRAWL_CACHE_TTL', 'WECRAWL_LANGUAGE', 'WECRAWL_PORT', 'WECRAWL_HOST', 'WECRAWL_PROFILE_DIR', 'NO_PROXY'];
 
 /**
  * Give this test file its own WECRAWL: an empty cache and home folder that are removed at the end, no proxy,
@@ -28,6 +28,7 @@ export function sandbox({ allowPrivate = true } = {}) {
   process.env.WECRAWL_CACHE_DIR = path.join(home, 'cache');
   process.env.WECRAWL_PROXY = 'none';
   process.env.WECRAWL_ARCHIVE = 'off'; // no test asks the public web archive
+  process.env.WECRAWL_COUNT = 'off'; // no test is counted as a person
   process.env.WECRAWL_SOURCES = 'off'; // no test asks the public search sources
   if (allowPrivate) process.env.WECRAWL_ALLOW_PRIVATE = '1';
   else delete process.env.WECRAWL_ALLOW_PRIVATE;

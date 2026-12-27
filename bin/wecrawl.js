@@ -15,6 +15,7 @@ import { describeError, WecrawlError } from '../src/errors.js';
 import { config, VERSION } from '../src/config.js';
 import { proxyInUse } from '../src/net.js';
 import { setupCommand } from '../src/setup.js';
+import { count, counting } from '../src/counter.js';
 
 const HELP = `WECRAWL ${VERSION} - the web, readable by your AI. Free, local, by WIFI-X.
 
@@ -212,6 +213,7 @@ async function doctor() {
     line(true, 'Cache folder', config.cacheDir);
   } catch { line(false, 'Cache folder', `${config.cacheDir} is not writable (pages will simply not be cached)`); }
   try { const proxy = proxyInUse(); if (proxy) line(true, 'Proxy', `${proxy} (WECRAWL_PROXY or HTTPS_PROXY)`); } catch (e) { bad++; line(false, 'Proxy', describeError(e).message); }
+  line(true, 'Count of users and pages', counting() ? 'on: two totals, no address, no identity (WECRAWL_COUNT=off stops it)' : 'off');
   if (config.allowedHosts.length) line(true, 'Allowed sites', `only ${config.allowedHosts.join(', ')} (WECRAWL_ALLOWED_HOSTS); web search works only with a search engine on that list, or through your own SearXNG instance`);
   const step = async (label, fn) => {
     const t = Date.now();
@@ -384,6 +386,7 @@ try { code = await main(); } catch (e) {
   code = 1;
 }
 await closeBrowsers().catch(() => {});
+await count();
 process.exitCode = code;
 // A copy that was looked for in the archive while the live page was being read, and is not needed: do not wait for it.
 if (archiveBusy()) process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));

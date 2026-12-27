@@ -19,6 +19,7 @@ import { HIDDEN_MARK, shieldTree, shieldMetadata, shieldMarkdown, cleanInvisible
 import { WecrawlError, describeError } from './errors.js';
 import { changesOf } from './changes.js';
 import { config } from './config.js';
+import { pageRead } from './counter.js';
 import { outcomeOf, visibleChars, THIN_BELOW } from './outcome.js';
 import { escalateIfNeeded } from './escalate.js';
 import { askPerson } from './handover.js';
@@ -984,6 +985,12 @@ export async function pageFromPerson(url, o, error) {
  * and as a last resort ask the archive fallback (when that module exists). o is the output of scrapeOptions.
  */
 export async function readOne(url, o) {
+  const result = await readIt(url, o);
+  if (result.outcome.code !== 'empty') pageRead();
+  return result;
+}
+
+async function readIt(url, o) {
   let result = null;
   let error = null;
   try {
@@ -1078,7 +1085,7 @@ export async function batchScrape(urls, options = {}, concurrency = 3, hooks = {
         if (wait) await new Promise((resolve) => { const t = setTimeout(resolve, wait); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true }); });
         const alt = signal && signal.aborted ? null : await mod.archiveFallback(list[i], o, { error: e });
         if (alt && o.formats.includes('changes')) alt.warnings = [...(alt.warnings || []), 'changes: the live page could not be read, so it was not compared.'];
-        if (alt) results[i] = { url: list[i], ok: true, result: alt };
+        if (alt) { pageRead(); results[i] = { url: list[i], ok: true, result: alt }; }
       }
     }
     said(i);

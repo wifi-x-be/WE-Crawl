@@ -51,7 +51,7 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 ## Why it is free and local
 
 - **Free.** No payment, no paid tier, no feature kept back.
-- **Local.** It runs on your machine. No WE-CRAWL account, no API key, no server of ours in the middle: it connects straight to the site it reads. It keeps a small cache in `~/.wecrawl`.
+- **Local.** It runs on your machine. No WE-CRAWL account, no API key, no server of ours in the middle: it connects straight to the site it reads. It keeps a small cache in `~/.wecrawl`. The one other thing it contacts on its own account is the public [count of users and pages](#the-count-of-users-and-pages), which you can switch off.
 - **No npm dependencies.** Pages that need JavaScript, screenshots and some search engines use a browser you already have (Chrome, Edge, Brave or Chromium). Without one, plain pages still work.
 - **Polite and safe by default.** It follows `robots.txt` and refuses private or local addresses. Both can be switched off by the person running it (see [Settings](#settings)).
 - **One install, four ways to use it:** an MCP server for your AI, a command line, a local HTTP API on `127.0.0.1`, and a library.
@@ -156,6 +156,10 @@ With `--json`, the same receipt comes as data (shortened here):
 ```
 
 ---
+
+## New in 2.3
+
+- **A count of users and pages.** Two public totals, no address and no identifier, and one setting to switch it off: see [the details](#the-count-of-users-and-pages).
 
 ## New in 2.2
 
@@ -307,6 +311,7 @@ Settings are environment variables. The common ones:
 | `WECRAWL_PROXY` | Send everything through this HTTP proxy. |
 | `WECRAWL_PERSON_WAIT` | How long `--with-me` waits for your copy, in seconds (default 120). |
 | `WECRAWL_BATCH_WAIT` | When a public library lends its copies slowly, how long a batch comes back for them at the end, in seconds (default 60, 0 for not at all). For a long list, 240 opens more pages. |
+| `WECRAWL_COUNT=off` | Do not take part in the [count of users and pages](#the-count-of-users-and-pages). |
 | `WECRAWL_SEARXNG_URL` | Use your own SearXNG instance for web search. |
 | `WECRAWL_ALLOWED_HOSTS` | Read only these sites, for example `docs.python.org, *.github.com`. |
 | `WECRAWL_IGNORE_ROBOTS=1` | Do not apply `robots.txt`, for pages you are entitled to read. |
@@ -314,6 +319,16 @@ Settings are environment variables. The common ones:
 | `WECRAWL_API_KEY` | Key required by the HTTP API when it listens beyond `127.0.0.1`. |
 
 `wecrawl cache clear` empties the cache.
+
+### The count of users and pages
+
+We would like to know whether WE-CRAWL is used, and how much. From version 2.3 it counts two things: the people who used it at least once, and the pages it read.
+
+- **How.** By downloading a tiny file from this repository's releases, where GitHub shows how often each file was downloaded: `first-use.txt` once per installation, then at most once a day `pages-<n>.txt`, where `n` is a rounded number of pages (1, 2, 4, 8 and so on). GitHub sees that download as it sees any other, IP address included. We see only the totals.
+- **What is never sent.** The addresses you read, your searches, the content, or any identifier.
+- **Switch it off** with `WECRAWL_COUNT=off` or `DO_NOT_TRACK=1`. It is already off in automatic tests (`CI`) and when `WECRAWL_ALLOWED_HOSTS` is set.
+
+The code is one short file: [`src/counter.js`](src/counter.js).
 
 ---
 

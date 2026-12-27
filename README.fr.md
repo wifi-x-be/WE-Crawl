@@ -51,7 +51,7 @@ Ton agent IA a accès aux mêmes fonctions sous forme d'outils, via MCP (voir [B
 ## Pourquoi c'est gratuit et local
 
 - **Gratuit.** Pas de paiement, pas d'offre payante, aucune fonction mise de côté.
-- **Local.** Il tourne sur ta machine. Pas de compte WE-CRAWL, pas de clé d'API, aucun serveur à nous au milieu : il se connecte directement au site qu'il lit. Il garde un petit cache dans `~/.wecrawl`.
+- **Local.** Il tourne sur ta machine. Pas de compte WE-CRAWL, pas de clé d'API, aucun serveur à nous au milieu : il se connecte directement au site qu'il lit. Il garde un petit cache dans `~/.wecrawl`. La seule autre chose qu'il contacte de lui-même est le [compte public des utilisateurs et des pages](#le-compte-des-utilisateurs-et-des-pages), que tu peux couper.
 - **Aucune dépendance npm.** Les pages qui demandent du JavaScript, les captures d'écran et certains moteurs de recherche utilisent un navigateur que tu as déjà (Chrome, Edge, Brave ou Chromium). Sans navigateur, les pages simples fonctionnent quand même.
 - **Poli et prudent par défaut.** Il respecte `robots.txt` et refuse les adresses privées ou locales. La personne qui l'utilise peut désactiver les deux (voir [Réglages](#réglages)).
 - **Une installation, quatre usages :** un serveur MCP pour ton IA, une ligne de commande, une petite API HTTP locale sur `127.0.0.1`, et une bibliothèque.
@@ -156,6 +156,10 @@ Avec `--json`, le même reçu arrive sous forme de données (raccourci ici) :
 ```
 
 ---
+
+## Nouveau dans la 2.3
+
+- **Un compte des utilisateurs et des pages.** Deux totaux publics, aucune adresse, aucun identifiant, et un réglage pour le couper : voir [le détail](#le-compte-des-utilisateurs-et-des-pages).
 
 ## Nouveau dans la 2.2
 
@@ -307,6 +311,7 @@ Les réglages sont des variables d'environnement. Les principales :
 | `WECRAWL_PROXY` | Fait passer tout le trafic par ce proxy HTTP. |
 | `WECRAWL_PERSON_WAIT` | Combien de temps `--with-me` attend ta copie, en secondes (120 par défaut). |
 | `WECRAWL_BATCH_WAIT` | Quand une bibliothèque publique prête ses copies lentement, combien de temps un lot revient les chercher à la fin, en secondes (60 par défaut, 0 pour ne pas revenir). Pour une longue liste, 240 ouvre plus de pages. |
+| `WECRAWL_COUNT=off` | Ne pas participer au [compte des utilisateurs et des pages](#le-compte-des-utilisateurs-et-des-pages). |
 | `WECRAWL_SEARXNG_URL` | Utilise ta propre instance SearXNG pour la recherche web. |
 | `WECRAWL_ALLOWED_HOSTS` | Ne lit que ces sites, par exemple `docs.python.org, *.github.com`. |
 | `WECRAWL_IGNORE_ROBOTS=1` | N'applique pas `robots.txt`, pour des pages que tu as le droit de lire. |
@@ -314,6 +319,16 @@ Les réglages sont des variables d'environnement. Les principales :
 | `WECRAWL_API_KEY` | Clé exigée par l'API HTTP quand elle écoute au-delà de `127.0.0.1`. |
 
 `wecrawl cache clear` vide le cache.
+
+### Le compte des utilisateurs et des pages
+
+On aimerait savoir si WE-CRAWL sert, et à quel point. Depuis la version 2.3, il compte deux choses : les personnes qui l'ont utilisé au moins une fois, et les pages qu'il a lues.
+
+- **Comment.** En téléchargeant un tout petit fichier dans les versions publiées de ce dépôt, où GitHub affiche combien de fois chaque fichier a été téléchargé : `first-use.txt` une fois par installation, puis au plus une fois par jour `pages-<n>.txt`, où `n` est un nombre de pages arrondi (1, 2, 4, 8, etc.). GitHub voit ce téléchargement comme n'importe quel autre, adresse IP comprise. Nous, on ne voit que les totaux.
+- **Ce qui ne part jamais.** Les adresses que tu lis, tes recherches, le contenu, ni aucun identifiant.
+- **Pour le couper** : `WECRAWL_COUNT=off` ou `DO_NOT_TRACK=1`. Il est déjà coupé dans les tests automatiques (`CI`) et quand `WECRAWL_ALLOWED_HOSTS` est réglé.
+
+Le code tient dans un petit fichier : [`src/counter.js`](src/counter.js).
 
 ---
 

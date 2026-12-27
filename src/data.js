@@ -2,6 +2,7 @@
 // Copyright (C) 2026 WIFI-X
 // WECRAWL - structured data out of a page, with no AI model involved: what the page declares
 // (metadata, JSON-LD, tables, headings, contacts) plus the fields the caller asks for with CSS selectors.
+import { pageRead } from './counter.js';
 import { parseHTML, compileSelector, findAll, find, attr, textOfBlocks, serialize } from './html.js';
 import { toMarkdown } from './markdown.js';
 import { structuredOf, linksOf, baseOf, deeperThan } from './extract.js';
@@ -135,6 +136,7 @@ export async function extract(url, options = {}) {
     if (!so.withMe || !personCanHelp(e)) throw e;
     try { page = await pageFromPerson(url, so, e); } catch (p) { e.message = `${e.message} ${describeError(p).message}`; throw e; }
   }
+  pageRead();
   const out = { url: page.url, status: page.status, title: '', rendered: !!page.rendered, cached: !!page.cached };
   const warnings = [...(page.warnings || [])];
 

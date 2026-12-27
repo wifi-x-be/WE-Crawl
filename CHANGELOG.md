@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0 - 2026-12-27
+
+### A count of users and pages
+
+- WE-CRAWL now counts the people who used it at least once and the pages it read, as two public totals. It does so by downloading a tiny file from this repository's releases: once per installation, then at most once a day. No address, no search, no content and no identifier is sent. It says so the first time.
+- Off with `WECRAWL_COUNT=off` or `DO_NOT_TRACK=1`; never on in automatic tests or when `WECRAWL_ALLOWED_HOSTS` is set. See "The count of users and pages" in the README.
+
 ## 2.2.0 - 2026-12-27
 
 WE-CRAWL 2.2 lets a person open the door that a robot is refused, and gets a dated copy more often when a page is gone.

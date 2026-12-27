@@ -4,6 +4,7 @@
 // WECRAWL - the six tools, defined once and served three ways: MCP (stdio), the local HTTP API
 // and the command line. Each tool has a JSON Schema for its arguments, a run() that returns
 // plain data, and a format() that turns that data into text an AI model reads easily.
+import { count } from './counter.js';
 import { scrape, batchScrape, FORMATS, windowOf } from './scrape.js';
 import { search, SEARCH_ENGINES } from './search.js';
 import { SOURCE_NAMES } from './sources.js';
@@ -821,7 +822,8 @@ export async function callTool(name, args = {}, hooks = {}) {
   const { max_tokens: maxTokens, links, ...given } = checkArguments(tool, args);
   const run = { ...given };
   if (maxTokens && name === 'wecrawl_scrape' && run.max_length == null) run.max_length = latinChars(maxTokens);
-  const data = await tool.run(run, hooks);
+  let data;
+  try { data = await tool.run(run, hooks); } finally { count(true); } // beside the answer, which never waits for it
   if (maxTokens && name === 'wecrawl_scrape') fitTokens(data, maxTokens, run.start_index || 0, links || 'inline');
   if ((maxTokens || links) && data && typeof data === 'object') Object.defineProperty(data, ASKED, { value: { maxTokens, links }, enumerable: false });
   const { text, images = [] } = tool.format(data);

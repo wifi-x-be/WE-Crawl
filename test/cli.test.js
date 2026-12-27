@@ -515,10 +515,11 @@ describe('doctor', () => {
     assert.equal(lines[1], '[!!]  Browser - no Chrome, Edge, Brave or Chromium found: pages that need JavaScript, and web search, will be limited');
     assert.equal(lines[2], `[ok]  Cache folder - ${cacheDir}`);
     assert.equal(lines[3], `[ok]  Proxy - http://127.0.0.1:${dead} (WECRAWL_PROXY or HTTPS_PROXY)`);
-    assert.equal(lines[4], '[ok]  Allowed sites - only only.example (WECRAWL_ALLOWED_HOSTS); web search works only with a search engine on that list, or through your own SearXNG instance');
-    assert.match(lines[5], /^\[!!\] {2}Read a page - "en\.wikipedia\.org" is not on the list of sites this WECRAWL may read/);
-    assert.match(lines[6], /^\[!!\] {2}Search the web - No search engine answered\. duckduckgo: "html\.duckduckgo\.com" is not on the list/);
-    assert.deepEqual(lines.slice(7), ['', '2 problems found.', '']);
+    assert.equal(lines[4], '[ok]  Count of users and pages - off');
+    assert.equal(lines[5], '[ok]  Allowed sites - only only.example (WECRAWL_ALLOWED_HOSTS); web search works only with a search engine on that list, or through your own SearXNG instance');
+    assert.match(lines[6], /^\[!!\] {2}Read a page - "en\.wikipedia\.org" is not on the list of sites this WECRAWL may read/);
+    assert.match(lines[7], /^\[!!\] {2}Search the web - No search engine answered\. duckduckgo: "html\.duckduckgo\.com" is not on the list/);
+    assert.deepEqual(lines.slice(8), ['', '2 problems found.', '']);
     assert.equal(lines.some((l) => /with the browser/.test(l)), false, 'no browser, no browser check');
     assert.ok(fs.existsSync(cacheDir), 'it made the cache folder it checks');
   });
