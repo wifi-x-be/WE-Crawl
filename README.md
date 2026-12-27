@@ -259,14 +259,15 @@ WE-CRAWL works with any AI that speaks MCP, the common plug of AI programs. Find
 | **Claude Desktop** | Download [we-crawl.mcpb](https://github.com/wifi-x-be/WE-Crawl/releases/latest/download/we-crawl.mcpb) and open it: one click on Install |
 | **VS Code** (Copilot) | Search **WE-Crawl** in the Extensions panel and click Install ([in the store](https://marketplace.visualstudio.com/items?itemName=wifi-x.we-crawl)). Updates come by themselves |
 | **Editors made from VS Code**: Cursor, Windsurf, VSCodium, Kiro, Antigravity | Download [we-crawl.vsix](https://github.com/wifi-x-be/WE-Crawl/releases/latest/download/we-crawl.vsix), then Extensions panel, `…` menu, *Install from VSIX*; or `wecrawl setup` for Cursor, Kiro and Antigravity |
+| **Gemini CLI** | `gemini extensions install https://github.com/wifi-x-be/WE-Crawl` |
 | **Other editors**: Visual Studio, Zed, JetBrains (Junie) | `wecrawl setup` |
-| **In the terminal**: Claude Code, Codex, Gemini CLI, Copilot CLI, Qwen Code, Kimi Code, Cline, Devin, Warp | `wecrawl setup` |
+| **In the terminal**: Claude Code, Codex, Copilot CLI, Qwen Code, Kimi Code, Cline, Devin, Warp | `wecrawl setup` |
 | **Other programs on your computer**: LM Studio, Goose, Jan, AnythingLLM, LibreChat, OpenCode, Roo Code, Mistral Vibe | The entry below, in their MCP settings (some write it in their own way) |
 | **Online assistants**: ChatGPT, Claude on the web, Mistral Le Chat, Perplexity, Grok, Copilot Studio, Manus, HuggingChat | By address: [a server for online assistants](#a-server-for-online-assistants) |
 | **Automation**: n8n, Zapier, Dify | By address, the same way |
 | **Your own code**: OpenAI, Gemini, Mistral and Claude APIs, LangChain, LlamaIndex, Langflow | MCP, or the [HTTP API](#local-http-api), or the [library](#library) |
 
-This table follows what each program says of itself. We tried the VS Code extension in VS Code; if one of the others gives you trouble, [tell us](https://github.com/wifi-x-be/WE-Crawl/issues).
+This table follows what each program says of itself. We tried the extensions in VS Code and in Gemini CLI, on Windows; if one of the others gives you trouble, [tell us](https://github.com/wifi-x-be/WE-Crawl/issues).
 
 ### The entry, for any MCP program
 

@@ -405,6 +405,10 @@ describe('the licence and the test folder', () => {
     assert.deepEqual(odd, []);
   });
 
+  it('gives the same version to every store', () => {
+    for (const file of ['gemini-extension.json', 'editors/vscode/package.json', 'editors/mcpb/manifest.json', 'editors/mcp-registry/server.json']) assert.equal(JSON.parse(read(file)).version, pkg.version, file);
+  });
+
   it('keeps no loose file at the top of the project besides the ones of a package', () => {
     const names = fs.readdirSync(ROOT).filter((name) => !name.startsWith('.')).sort();
     // README.md is expected later; node_modules and a lock file would mean something was installed.
