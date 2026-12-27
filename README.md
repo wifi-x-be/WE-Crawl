@@ -257,8 +257,8 @@ WE-CRAWL works with any AI that speaks MCP, the common plug of AI programs. Find
 | Your AI | How |
 |---|---|
 | **Claude Desktop** | Download [we-crawl.mcpb](https://github.com/wifi-x-be/WE-Crawl/releases/latest/download/we-crawl.mcpb) and open it: one click on Install |
-| **VS Code** (Copilot) | Download [we-crawl.vsix](https://github.com/wifi-x-be/WE-Crawl/releases/latest/download/we-crawl.vsix), then Extensions panel, `…` menu, *Install from VSIX* |
-| **Editors made from VS Code**: Cursor, Windsurf, VSCodium, Kiro, Antigravity | The same `we-crawl.vsix`, or `wecrawl setup` for Cursor, Kiro and Antigravity |
+| **VS Code** (Copilot) | Search **WE-Crawl** in the Extensions panel and click Install ([in the store](https://marketplace.visualstudio.com/items?itemName=wifi-x.we-crawl)). Updates come by themselves |
+| **Editors made from VS Code**: Cursor, Windsurf, VSCodium, Kiro, Antigravity | Download [we-crawl.vsix](https://github.com/wifi-x-be/WE-Crawl/releases/latest/download/we-crawl.vsix), then Extensions panel, `…` menu, *Install from VSIX*; or `wecrawl setup` for Cursor, Kiro and Antigravity |
 | **Other editors**: Visual Studio, Zed, JetBrains (Junie) | `wecrawl setup` |
 | **In the terminal**: Claude Code, Codex, Gemini CLI, Copilot CLI, Qwen Code, Kimi Code, Cline, Devin, Warp | `wecrawl setup` |
 | **Other programs on your computer**: LM Studio, Goose, Jan, AnythingLLM, LibreChat, OpenCode, Roo Code, Mistral Vibe | The entry below, in their MCP settings (some write it in their own way) |
