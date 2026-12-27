@@ -1,6 +1,6 @@
 # WE-Crawl for VS Code
 
-**Your AI reads the web as clean Markdown, from your own machine.** Click Install: there is nothing else to install, no account and no key.
+WE-Crawl gives the AI assistant of your editor six tools to read the web. Pages come back as Markdown. It runs on your own computer and needs no account.
 
 ## What your AI can do with it
 
@@ -25,6 +25,8 @@ Open the Command Palette and type **WE-Crawl**:
 - Pages that need JavaScript, and YouTube, use a browser you already have (Chrome, Edge, Brave or Chromium).
 - A site can refuse to be read, and some pages need you to sign in. WE-Crawl says so. It does not disguise itself.
 - Nothing you read passes through a server of ours. See [Privacy](https://github.com/wifi-x-be/WE-Crawl/blob/main/PRIVACY.md).
+
+What changed in each version: [changelog](https://github.com/wifi-x-be/WE-Crawl/blob/main/CHANGELOG.md).
 
 [Source code, full documentation and help](https://github.com/wifi-x-be/WE-Crawl)
 

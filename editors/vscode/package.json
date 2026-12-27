@@ -1,7 +1,7 @@
 {
   "name": "we-crawl",
-  "displayName": "WE-Crawl: web reader for your AI",
-  "description": "Your AI reads any web page, video transcript or PDF as clean Markdown, with a receipt. Free, on your machine, no account, no key.",
+  "displayName": "WE-Crawl",
+  "description": "Lets your AI assistant read web pages, PDFs and video transcripts as Markdown, from your own computer.",
   "version": "2.4.0",
   "publisher": "wifi-x",
   "license": "AGPL-3.0-only",
@@ -11,7 +11,7 @@
   "repository": { "type": "git", "url": "https://github.com/wifi-x-be/WE-Crawl.git", "directory": "editors/vscode" },
   "bugs": { "url": "https://github.com/wifi-x-be/WE-Crawl/issues" },
   "categories": ["AI", "Chat", "Other"],
-  "keywords": ["wecrawl", "we-crawl", "wifix", "wifi-x", "mcp", "web scraping", "web search", "markdown", "crawler", "youtube transcript", "ai agent"],
+  "keywords": ["wecrawl", "mcp", "markdown", "web reader"],
   "engines": { "vscode": "^1.90.0" },
   "main": "./extension.js",
   "extensionKind": ["ui", "workspace"],

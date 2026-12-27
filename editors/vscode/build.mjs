@@ -10,5 +10,6 @@ const own = JSON.parse(fs.readFileSync(here('package.json'), 'utf8'));
 if (own.version !== root.version) throw new Error(`The extension says ${own.version}, WE-Crawl says ${root.version}: write the same version in both package.json files.`);
 fs.rmSync(here('server'), { recursive: true, force: true });
 for (const d of ['bin', 'src']) fs.cpSync(here(`../../${d}`), here(`server/${d}`), { recursive: true });
-fs.copyFileSync(here('../../package.json'), here('server/package.json'));
-for (const f of ['LICENSE', 'CHANGELOG.md']) fs.copyFileSync(here(`../../${f}`), here(f));
+const { name, version, description, license, type } = root;
+fs.writeFileSync(here('server/package.json'), JSON.stringify({ name, version, description, license, type }, null, 2) + '\n');
+fs.copyFileSync(here('../../LICENSE'), here('LICENSE'));
