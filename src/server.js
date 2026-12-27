@@ -8,8 +8,9 @@ import crypto from 'node:crypto';
 import { TOOLS, callTool, mcpTools, openAiTools, inputSchemaTools, enabledTools, assertEnabled, emptyPageOf, toolListWarnings } from './tools.js';
 import { closeBrowsers } from './browser.js';
 import { describeError, WecrawlError } from './errors.js';
-import { config, VERSION } from './config.js';
+import { config, VERSION, HOMEPAGE } from './config.js';
 import { createV2, v2Failure } from './v2.js';
+import { answerHttp } from './mcp.js';
 
 // A Map and not an object: the name comes from the request, and an object would also answer for "constructor" or "__proto__".
 const ROUTES = new Map([['scrape', 'wecrawl_scrape'], ['search', 'wecrawl_search'], ['map', 'wecrawl_map'], ['crawl', 'wecrawl_crawl'],
@@ -66,19 +67,61 @@ function readJson(req, limit = 1024 * 1024) {
   });
 }
 
+/** Who is asking, behind the proxy of a host: used to share the server fairly, never written anywhere. */
+const clientOf = (req) => String(req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || '').trim().slice(0, 64);
+
+/**
+ * The gate of a server open to everybody: so many calls a minute for one client, so many at the same time for all.
+ * @returns {{enter: (client: string, signal: AbortSignal) => Promise<{leave?: () => void, busy?: string}>}}
+ */
+export function createGate({ rate, parallel, patience = 15000, now = Date.now }) {
+  const seen = new Map(); // client -> { from, count }, forgotten after a minute
+  const waiting = [];
+  let running = 0;
+  const leave = () => { running--; const next = waiting.shift(); if (next) next(); };
+  const once = () => { let left = false; return () => { if (!left) { left = true; leave(); } }; };
+  return {
+    async enter(client, signal) {
+      const t = now();
+      if (seen.size > 5000) for (const [k, v] of seen) if (t - v.from >= 60000) seen.delete(k);
+      if (seen.size > 20000) seen.clear();
+      let s = seen.get(client);
+      if (!s || t - s.from >= 60000) { s = { from: t, count: 0 }; seen.set(client, s); }
+      if (++s.count > rate) return { busy: `Too many calls: this free public server takes ${rate} a minute. Try again in ${Math.ceil((60000 - (t - s.from)) / 1000)} s, or run WE-CRAWL on your own machine, without this limit.` };
+      if (running < parallel) { running++; return { leave: once() }; }
+      const busy = 'This free public server is busy. Try again in a few seconds, or run WE-CRAWL on your own machine.';
+      if (waiting.length >= parallel * 5) return { busy };
+      const got = await new Promise((resolve) => {
+        const go = () => { clearTimeout(timer); signal?.removeEventListener('abort', give); running++; resolve(true); };
+        const give = () => { clearTimeout(timer); const i = waiting.indexOf(go); if (i >= 0) waiting.splice(i, 1); resolve(false); };
+        const timer = setTimeout(give, patience);
+        signal?.addEventListener('abort', give, { once: true });
+        waiting.push(go);
+      });
+      return got ? { leave: once() } : { busy };
+    },
+  };
+}
+
 /**
  * Start the HTTP API.
- * @param {{port?: number, host?: string, log?: (line: string) => void}} [options]  port: 0 to 65535 (0 = any free port);
- *   without it, WECRAWL_PORT, then 3777.
+ * @param {{port?: number, host?: string, open?: boolean, log?: (line: string) => void}} [options]  port: 0 to 65535 (0 = any free port);
+ *   without it, WECRAWL_PORT, then PORT when open, then 3777. open: a server for everybody (see "wecrawl serve --public"): it answers
+ *   MCP on /mcp and nothing else, with tools that only read, no key, and a limit on calls.
  * @returns {Promise<{server: http.Server, url: string, close: () => Promise<void>}>}
  */
-export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.0.0.1', log = () => {} } = {}) {
-  const setting = String(process.env.WECRAWL_PORT || '').trim();
+export async function serveHttp({ port, open = false, host = process.env.WECRAWL_HOST || (open ? '0.0.0.0' : '127.0.0.1'), log = () => {} } = {}) {
+  const setting = String(process.env.WECRAWL_PORT || (open && process.env.PORT) || '').trim();
   port = port !== undefined && port !== null ? portNumber(port, 'port') : setting ? portNumber(setting, 'WECRAWL_PORT') : 3777;
   const local = host === '127.0.0.1' || host === 'localhost' || host === '::1';
   const key = config.apiKey;
   for (const w of toolListWarnings()) { try { process.stderr.write(`[wecrawl] ${w}\n`); } catch { /* nobody is listening */ } }
-  if (!local && !key) {
+  // What a person may allow on their own machine is not theirs to allow to strangers.
+  if (open && (config.allowPrivate || config.ignoreRobots)) {
+    throw new WecrawlError('invalid_argument', 'A public server never reads private addresses and always applies robots.txt: remove WECRAWL_ALLOW_PRIVATE and WECRAWL_IGNORE_ROBOTS.');
+  }
+  if (open && key) throw new WecrawlError('invalid_argument', 'A public server has no key: remove WECRAWL_API_KEY, or start without --public.');
+  if (!local && !key && !open) {
     throw new WecrawlError('invalid_argument', `Listening on ${host} would open WECRAWL to other machines. Set WECRAWL_API_KEY first, or keep the default (127.0.0.1).`);
   }
   const keyOk = (given) => {
@@ -87,11 +130,13 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
 
+  const gate = open ? createGate({ rate: config.publicRate, parallel: config.publicParallel }) : null;
+  const challenge = String(process.env.WECRAWL_APPS_CHALLENGE || '').trim(); // the proof a directory asks for, that this address is ours
   const v2 = createV2(); // the routes of the common "/v2" scraping API, and their jobs (src/v2.js)
   const server = http.createServer(async (req, res) => {
     const send = (status, body) => {
       const text = JSON.stringify(body);
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...(open ? { 'access-control-allow-origin': '*' } : {}) });
       res.end(text);
     };
     const started = Date.now();
@@ -101,14 +146,48 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
       route = url.pathname.replace(/\/+$/, '') || '/';
       // A web page open in a browser on this machine must not be able to drive the API:
       // refuse foreign Host names (DNS rebinding) and any cross-site request.
+      // A public server has nothing of the machine to protect behind these checks: no key, no private address, no profile.
       const hostName = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
-      if (local && !LOCAL_NAMES.has(hostName)) throw new WecrawlError('forbidden', 'Unexpected Host header.');
-      if (req.headers.origin || /^(cross-site|same-site)$/i.test(String(req.headers['sec-fetch-site'] || ''))) {
+      if (local && !open && !LOCAL_NAMES.has(hostName)) throw new WecrawlError('forbidden', 'Unexpected Host header.');
+      if (!open && (req.headers.origin || /^(cross-site|same-site)$/i.test(String(req.headers['sec-fetch-site'] || '')))) {
         throw new WecrawlError('forbidden', 'Requests from web pages are not accepted.');
+      }
+      if (open && req.method === 'OPTIONS') {
+        res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': '*', 'access-control-max-age': '86400' });
+        res.end();
+        return;
       }
       if (key) {
         const given = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''));
         if (!given || !keyOk(given[1].trim())) throw new WecrawlError('unauthorized', 'Missing or wrong API key (Authorization: Bearer ...).');
+      }
+
+      if (route === '/mcp') {
+        // One message, one answer: no session to open or to close, so there is no stream to GET and nothing to DELETE.
+        if (req.method !== 'POST') { res.setHeader('allow', 'POST'); throw new WecrawlError('method_not_allowed', 'This is an MCP server: add this address to an AI assistant. It answers POST only.'); }
+        if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) throw new WecrawlError('unsupported_media_type', 'Send the message as JSON (Content-Type: application/json).');
+        const msg = await readJson(req);
+        const gone = new AbortController();
+        res.once('close', () => { if (!res.writableFinished) gone.abort(); });
+        const pass = gate && msg.method === 'tools/call' ? await gate.enter(clientOf(req), gone.signal) : {};
+        try {
+          if (gone.signal.aborted) return;
+          if (pass.busy) { // said as the answer of the tool: an assistant reads that, and not an HTTP status
+            send(200, { jsonrpc: '2.0', id: msg.id ?? null, result: { content: [{ type: 'text', text: `Error (busy): ${pass.busy}` }], isError: true } });
+            return;
+          }
+          const { status, body } = await answerHttp(msg, { signal: gone.signal, open, activity: log });
+          if (gone.signal.aborted) return;
+          if (body) send(status, body);
+          else { res.writeHead(status, { 'content-length': 0, ...(open ? { 'access-control-allow-origin': '*' } : {}) }); res.end(); }
+        } finally { if (pass.leave) pass.leave(); }
+        return;
+      }
+      if (open) {
+        const get = req.method === 'GET' || req.method === 'HEAD';
+        if (get && (route === '/' || route === '/health')) { send(200, { name: 'wecrawl', version: VERSION, ok: true, status: 'ok', mcp: '/mcp', about: HOMEPAGE }); return; }
+        if (get && challenge && route === '/.well-known/openai-apps-challenge') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); res.end(challenge); return; }
+        throw new WecrawlError('not_found', `No such address: ${req.method} ${route}. This public server answers MCP on /mcp.`);
       }
 
       if (route === '/v2' || route.startsWith('/v2/')) {
@@ -171,6 +250,7 @@ export async function serveHttp({ port, host = process.env.WECRAWL_HOST || '127.
   return {
     server,
     url: shown,
+    open,
     async close() {
       v2.close();
       await new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); });

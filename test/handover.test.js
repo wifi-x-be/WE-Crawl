@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wecrawl-handover-')));
-Object.assign(process.env, { WECRAWL_HOME: home, WECRAWL_ALLOW_PRIVATE: '1', WECRAWL_ARCHIVE: 'off', WECRAWL_PROXY: 'none' });
+Object.assign(process.env, { WECRAWL_HOME: home, WECRAWL_ALLOW_PRIVATE: '1', WECRAWL_ARCHIVE: 'off', WECRAWL_PROXY: 'none', WECRAWL_ROBOTS: 'strict' });
 const { MACHINE, askPerson, parseClipboardHtml, sameSite } = await import('../src/handover.js');
 const { scrape, batchScrape } = await import('../src/scrape.js');
 const { extract } = await import('../src/data.js');

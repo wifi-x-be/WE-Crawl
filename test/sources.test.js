@@ -52,6 +52,16 @@ const answerFor = (url, req) => {
       { id: 2, key: 'Example_(surname)', title: 'Example (surname)', excerpt: '', description: null },
     ] });
   }
+  if (p === '/w/api.php' && q.get('list') === 'search') {
+    return json({ query: { search: [{ title: 'TimedText:Moon_landing.webm.en.srt', snippet: '12 00:00:41,000 --> 00:00:44,000 one small <span class="searchmatch">step</span> for man' }, { title: 'TimedText:Notes', snippet: 'x' }] } });
+  }
+  if (p === '/services/search/beta/page_production/') {
+    const words = q.get('user_query');
+    state.heard = [...(state.heard || []), `${q.get('service_backend')}: ${words}`];
+    if (words.startsWith('"') && words.includes('nobody')) return json({ response: { body: { hits: { hits: [] } } } });
+    return json({ response: { body: { hits: { hits: [{ fields: { title: 'Evening News', __href__: '/details/NEWS_1?start=534', date: '2026-12-20T18:00:00Z', creator: ['CHAN'], start: 534.2, language: ['eng'] }, highlight: { text: ['the {{{fiber}}} plan'] } }] } } } });
+  }
+  if (p === '/api/v1/search/videos') return json({ data: [{ name: 'Free video', url: 'https://tube.example/w/1', description: 'About <b>fiber</b>', duration: 125, publishedAt: '2026-01-02T00:00:00Z', channel: { displayName: 'Maker' } }] });
   if (p === '/w/api.php') return json({ search: [{ id: 'Q7259', label: 'Ada Example', description: 'English mathematician', url: '//www.wikidata.org/wiki/Q7259' }] });
   if (p === '/api/query') {
     if (q.get('id_list')) return { type: 'application/atom+xml', body: ATOM([PAPER]) };
@@ -251,8 +261,38 @@ describe('the adapters read what their API answers', () => {
     assert.equal(state.marginaliaKey, 'mine');
   });
 
+  it('tv, radio: what was said, with its minute; the exact words first, then the words one by one', async () => {
+    reset();
+    state.heard = [];
+    const r = await S.runSource('tv', 'fiber plan', { limit: 3 });
+    assert.deepEqual([r.results[0].title, r.results[0].url, r.results[0].snippet, r.results[0].extra.at, r.results[0].date], ['Evening News', 'https://archive.org/details/NEWS_1?start=534', 'the fiber plan', '8:54', '2026-12-20']);
+    await S.runSource('radio', 'nobody said', { limit: 3 });
+    assert.deepEqual(state.heard, ['tvs: "fiber plan"', 'rcs: "nobody said"', 'rcs: nobody said']);
+  });
+
+  it('subtitles, peertube, youtube: videos, and nothing that is not one', async () => {
+    reset();
+    const s = await S.runSource('subtitles', 'small step', { limit: 3 });
+    assert.equal(s.results.length, 1);
+    assert.deepEqual([s.results[0].title, s.results[0].snippet, s.results[0].extra.language], ['Moon_landing', 'one small step for man', 'en']);
+    const p = await S.runSource('peertube', 'fiber', { limit: 3 });
+    assert.deepEqual([p.results[0].snippet, p.results[0].extra.length, p.results[0].authors[0]], ['About fiber', '2:05', 'Maker']);
+    state.web = [{ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'A talk - YouTube', content: 'About it' }, { url: 'https://www.youtube.com/@channel', title: 'Channel', content: 'x' }];
+    try {
+      const y = await S.runSource('youtube', 'a talk', { limit: 3 });
+      assert.deepEqual(y.results.map((x) => [x.title, x.kind]), [['A talk', 'video']]);
+    } finally { state.web = null; }
+  });
+
+  it('a question about television or YouTube goes there; a name can stand for several sources', () => {
+    assert.deepEqual(S.routeQuery('fiber plan said on tv').sources, ['tv']);
+    assert.deepEqual(S.routeQuery('radio repair youtube').sources, ['youtube']);
+    assert.deepEqual(S.routeQuery('youtube').sources, []);
+    assert.deepEqual(S.parseSourceNames('videos'), ['youtube', 'subtitles', 'peertube']);
+  });
+
   it('every source has a kind and a name that the tool lists', () => {
-    assert.deepEqual(S.SOURCE_NAMES, ['wikipedia', 'wikidata', 'arxiv', 'openalex', 'crossref', 'github', 'npm', 'pypi', 'hn', 'marginalia']);
+    assert.deepEqual(S.SOURCE_NAMES, ['wikipedia', 'wikidata', 'arxiv', 'openalex', 'crossref', 'github', 'npm', 'pypi', 'hn', 'marginalia', 'tv', 'radio', 'subtitles', 'youtube', 'peertube']);
     for (const name of S.SOURCE_NAMES) assert.ok(S.SOURCES[name].kind, name);
   });
 

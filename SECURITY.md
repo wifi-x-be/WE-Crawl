@@ -18,6 +18,7 @@ Only the latest release is supported.
 - Text that reaches the AI despite the prompt-injection shield (hidden text, invisible or direction-override characters).
 - Hostile pages, feeds, sitemaps, PDFs or servers that freeze the process or use unbounded memory.
 - Local HTTP API problems: bind address, Host/Origin checks, authentication, size limits.
+- The public server (`wecrawl serve --public`): reaching anything but MCP on `/mcp`, a private address, or what another caller asked for; getting around its limits.
 - Leaking secrets such as the API key, or writing files outside the intended folder.
 
 ## Out of scope
@@ -28,4 +29,4 @@ Only the latest release is supported.
 
 ## Recommendation
 
-The HTTP API listens on 127.0.0.1 only. On a machine shared with other users, set `WECRAWL_API_KEY` so other local users cannot call it.
+The HTTP API listens on 127.0.0.1 only, unless you start it with another `--host` or with `--public`. Run a public server on a machine that holds nothing else, never on your work computer. On a machine shared with other users, set `WECRAWL_API_KEY` so other local users cannot call it.

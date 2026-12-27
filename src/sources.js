@@ -74,10 +74,10 @@ function endpoint(url) {
 /** WECRAWL_SOURCES=off: no structured source, no fallback: the search of v1. */
 export function sourcesOff() { return /^(?:off|0|false|no|none)$/i.test(String(process.env.WECRAWL_SOURCES || '').trim()); }
 
-async function fetchJson(url, { headers, accept = 'application/json', text = false, okStatus = [] } = {}) {
+async function fetchJson(url, { headers, accept = 'application/json', text = false, okStatus = [], timeout = 12000 } = {}) {
   const real = new URL(url);
   await takeTurn(real.hostname);
-  const res = await httpGet(endpoint(url), { timeout: 12000, maxBytes: 3 * 1024 * 1024, accept, headers: headers || {} });
+  const res = await httpGet(endpoint(url), { timeout, maxBytes: 3 * 1024 * 1024, accept, headers: headers || {} });
   if (res.status === 403 || res.status === 429 || res.status === 503) {
     const wait = Number(res.headers && res.headers['retry-after']);
     const ms = Number.isFinite(wait) && wait > 0 ? Math.min(cooloff.max, wait * 1000) : cooloff.default;
@@ -324,7 +324,87 @@ export async function paperRecord({ doi, title }, sameTitle) {
   };
 }
 
-export const SOURCES = Object.fromEntries([wikipedia, wikidata, arxiv, openalex, crossref, github, npm, pypi, hn, marginalia].map((s) => [s.name, s]));
+// ---------------------------------------------------------------------------------------------
+// What was SAID: on television, on the radio, in videos. The words themselves are searched, not the titles.
+// ---------------------------------------------------------------------------------------------
+
+/** The moment as people write it: 534 -> 8:54. */
+const moment = (s) => { const n = Math.floor(s); const two = (x) => String(x).padStart(2, '0'); return n >= 3600 ? `${Math.floor(n / 3600)}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}` : `${Math.floor(n / 60)}:${two(n % 60)}`; };
+
+/** The Internet Archive listens to television and radio and keeps every word with its second. Its robots.txt is open. Checked 2026-12-27. */
+const heard = (name, backend, kind) => ({
+  name, kind,
+  async search(q, o) {
+    // Several words are looked for as said together first; one by one when nobody said them that way.
+    const ask = async (query) => {
+      const data = await fetchJson(`https://archive.org/services/search/beta/page_production/?service_backend=${backend}&user_query=${enc(query)}&hits_per_page=${o.limit * 2}&sort=${enc('date:desc')}`, { timeout: 30000 });
+      return ((((data || {}).response || {}).body || {}).hits || {}).hits || [];
+    };
+    const exact = q.includes('"') || !/\s/.test(q);
+    let hits = await ask(exact ? q : `"${q}"`);
+    if (!hits.length && !exact) hits = await ask(q);
+    const aired = new Set();
+    return hits.map((h) => {
+      const f = h.fields || {};
+      const href = String(f.__href__ || (f.identifier ? `/details/${f.identifier}` : ''));
+      const at = Number(f.start ?? (/[?&]start=([\d.]+)/.exec(href) || [])[1]);
+      const said = plainText([].concat((h.highlight && h.highlight.text) || []).join(' \u2026 ').replace(/\{\{\{|\}\}\}/g, '')) || plainText(f.cc_excerpt);
+      return {
+        title: plainText(f.title), url: href.startsWith('/') ? `https://archive.org${href}` : '', snippet: cut(said, 500), date: isoDate(f.date),
+        authors: names([].concat(f.creator || [])), extra: { at: Number.isFinite(at) ? moment(at) : undefined, language: [].concat(f.language || [])[0] },
+      };
+    }).filter((r) => {
+      // A programme shown again says the same words: its latest showing is enough.
+      const words = r.snippet.slice(0, 80);
+      return !words || (!aired.has(words) && aired.add(words));
+    }).slice(0, o.limit);
+  },
+});
+const tv = heard('tv', 'tvs', 'tv');
+const radio = heard('radio', 'rcs', 'radio');
+
+const subtitles = {
+  name: 'subtitles', kind: 'video',
+  // The subtitle pages of Wikimedia Commons, through the documented Action API, one request per second. Checked 2026-12-27.
+  async search(q, o) {
+    const data = await fetchJson(`https://commons.wikimedia.org/w/api.php?action=query&list=search&srnamespace=102&srsearch=${enc(q)}&srlimit=${o.limit}&format=json`);
+    return (((data || {}).query || {}).search || []).map((p) => {
+      const m = /^TimedText:(.+)\.([a-z-]{2,12})\.srt$/i.exec(p.title || '');
+      if (!m) return null;
+      const said = plainText(p.snippet).replace(/(?:^|\s)\d+ (?=\d\d:\d\d:)/g, ' ').replace(/(?:\d\d:)?\d\d:\d\d,\d{3} --> (?:\d\d:)?\d\d:\d\d,\d{3}/g, ' ').replace(/^\s*-->\s*[\d:,]+|(?:\s\d+)?\s[\d:,]*\s*(?:-->)?\s*$/g, ' ');
+      return { title: m[1].replace(/\.(?:webm|ogv|ogg|mpg)$/i, ''), url: `https://commons.wikimedia.org/wiki/File:${enc(m[1].replace(/ /g, '_'))}`, snippet: clean(said), extra: { language: m[2] } };
+    }).filter(Boolean);
+  },
+};
+
+const peertube = {
+  name: 'peertube', kind: 'video',
+  // Sepia Search, the open index of the independent PeerTube sites, made for programs as well. Titles and descriptions. Checked 2026-12-27.
+  async search(q, o) {
+    const data = await fetchJson(`https://sepiasearch.org/api/v1/search/videos?search=${enc(q)}&count=${o.limit}`);
+    return ((data || {}).data || []).map((v) => ({
+      title: plainText(v.name), url: web(v.url), snippet: cut(plainText(v.description), 300), date: isoDate(v.originallyPublishedAt || v.publishedAt),
+      authors: names([(v.channel || {}).displayName || (v.account || {}).displayName]), extra: { length: v.duration ? moment(v.duration) : undefined },
+    }));
+  },
+};
+
+const youtube = {
+  name: 'youtube', kind: 'video',
+  // YouTube closes its own result pages to robots, so the web engines are asked for its videos. Read with scrape_results,
+  // each one gives the passages of its transcript that answer, with their minute.
+  async search(q, o) {
+    const { search } = await import('./search.js');
+    const got = await search(`${q} site:youtube.com/watch`, { sources: 'web', limit: Math.min(20, o.limit * 2), ...(o.language ? { language: o.language } : {}) });
+    return got.results.filter((r) => /^https?:\/\/(?:www\.|m\.)?youtube\.com\/(?:watch\?|shorts\/)/i.test(r.url)).slice(0, o.limit)
+      .map((r) => ({ title: r.title.replace(/\s+-\s+YouTube$/i, ''), url: r.url, snippet: r.snippet }));
+  },
+};
+
+/** Names that stand for several sources. */
+const GROUPS = { video: ['youtube', 'subtitles', 'peertube'], videos: ['youtube', 'subtitles', 'peertube'], said: ['tv', 'radio', 'youtube', 'subtitles'] };
+
+export const SOURCES = Object.fromEntries([wikipedia, wikidata, arxiv, openalex, crossref, github, npm, pypi, hn, marginalia, tv, radio, subtitles, youtube, peertube].map((s) => [s.name, s]));
 export const SOURCE_NAMES = Object.keys(SOURCES);
 
 // ---------------------------------------------------------------------------------------------
@@ -409,6 +489,8 @@ export function routeQuery(query) {
   if (/\bhacker ?news\b|\bshow hn\b|\bask hn\b|(?:^|\s)hn(?:$|\s)/i.test(q)) return found(/\bhacker ?news\b|\bshow hn\b|\bask hn\b|(?:^|\s)hn(?=$|\s)/gi, ['hn']);
   if (/\barxiv\b|\bpreprints?\b|\bpapers?\b/i.test(q)) return found(/\barxiv\b|\bpreprints?\b|\bpapers?\b/gi, ['arxiv', 'openalex']);
   if (/^[A-Za-z0-9-]{2,}\/[\w.-]{2,}$/.test(q) && /[a-z]/i.test(q) && !NOT_A_REPO.has(q.toLowerCase()) && !/^\d/.test(q)) return { sources: ['github'], cleanedQuery: q };
+  if (/\b(?:said|heard|mentioned) on (?:tv|television)\b|\btv news\b|\b(?:dit|entendu|parl\u00e9) (?:\u00e0|a) la t(?:\u00e9|e)l(?:\u00e9|e)(?:vision)?(?![\p{L}])/iu.test(q)) return found(/\b(?:said|heard|mentioned) on (?:tv|television)\b|\btv news\b|\b(?:dit|entendu|parl\u00e9) (?:\u00e0|a) la t(?:\u00e9|e)l(?:\u00e9|e)(?:vision)?(?![\p{L}])/giu, ['tv']);
+  if (/\byoutube\b/i.test(q) && q.split(' ').length > 1) return found(/\b(?:on |sur )?youtube\b/gi, ['youtube']);
   for (const [re, language] of ENTITY) {
     const m = re.exec(q.replace(/[?!.]+$/, ''));
     if (!m) continue;
@@ -421,5 +503,5 @@ export function routeQuery(query) {
 /** The names a caller may give, as an array: [] for none. Unknown names are an error for the caller to report. */
 export function parseSourceNames(value) {
   const list = (Array.isArray(value) ? value : String(value ?? '').split(',')).map((s) => String(s).trim().toLowerCase()).filter(Boolean);
-  return [...new Set(list.map((s) => (s === 'hackernews' || s === 'hacker-news' ? 'hn' : s === 'wiki' ? 'wikipedia' : s)))];
+  return [...new Set(list.map((s) => (s === 'hackernews' || s === 'hacker-news' ? 'hn' : s === 'wiki' ? 'wikipedia' : s)).flatMap((s) => GROUPS[s] || [s]))];
 }

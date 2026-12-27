@@ -817,7 +817,7 @@ function markHiddenInPage(mark, cap, budget, doc = document) {
 export async function renderPage(url, opts = {}) {
   const {
     timeout = config.timeout, waitFor = null, actions = [], mobile = false, screenshot = false, fullPage = false,
-    useProfile = false, settle = 5000, robots = true, autoScroll = true, direct = false, network = false,
+    useProfile = false, settle = 5000, robots = true, autoScroll = true, direct = false, network = false, inPage = '',
   } = opts;
   // A site off the allowed list is refused before a browser is even started.
   let asked = null;
@@ -825,7 +825,7 @@ export async function renderPage(url, opts = {}) {
   if (asked && (asked.protocol === 'http:' || asked.protocol === 'https:')) assertHostAllowed(asked.hostname);
   const b = await acquire(useProfile ? 'profile' : 'temp');
   try {
-    return await withSlot(b, () => renderOn(b, String(url), { timeout, waitFor, actions, mobile, screenshot, fullPage, settle, robots, autoScroll, direct, network, ephemeral: !useProfile }));
+    return await withSlot(b, () => renderOn(b, String(url), { timeout, waitFor, actions, mobile, screenshot, fullPage, settle, robots, autoScroll, direct, network, inPage, ephemeral: !useProfile }));
   } finally {
     release(b);
   }
@@ -1111,6 +1111,20 @@ async function renderOn(b, url, o) {
         return undefined;
       }
     };
+    // WECRAWL's own reader for a kind of page it knows (see video.js): it opens what the page keeps folded, and says
+    // what it read. A page that leaves for another one meanwhile (a cookie notice answered) is read once it is there.
+    if (o.inPage) {
+      let read;
+      for (let turn = 0; turn < 3 && !state.failed; turn++) {
+        const navs = state.navs;
+        read = await guarded(() => evaluate(o.inPage, left(60000)));
+        if (read && !read.again) break;
+        await until(() => state.navs > navs || !!state.failed, left(5000));
+        if (state.navs > navs) await loadedAgain(navs);
+      }
+      if (state.failed) throw state.failed;
+      return { url: await evaluate('location.href', 3000).catch(() => url), status: state.status || 200, headers: {}, contentType: state.mime, html: '', title: '', warnings, browser: b.product, read: read || null };
+    }
     const hasActions = Array.isArray(o.actions) && o.actions.length > 0;
     const hasWait = (typeof o.waitFor === 'number' && o.waitFor > 0) || (typeof o.waitFor === 'string' && !!o.waitFor.trim());
 

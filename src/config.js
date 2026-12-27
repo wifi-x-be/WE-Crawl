@@ -12,7 +12,7 @@ const int = (name, fallback) => {
 };
 
 // Bumped by hand, once per release, together with package.json (the quiet-harbour rule).
-export const VERSION = '2.3.0';
+export const VERSION = '2.4.0';
 
 /** Home of everything WECRAWL keeps on disk (cache, optional signed-in browser profile). */
 export function homeDir() {
@@ -22,6 +22,11 @@ export function homeDir() {
 export const config = {
   get allowPrivate() { return flag('WECRAWL_ALLOW_PRIVATE'); },
   get ignoreRobots() { return flag('WECRAWL_IGNORE_ROBOTS'); },
+  /** WECRAWL_ROBOTS=strict: the general rules of robots.txt also apply to a single page asked for by its address. */
+  get strictRobots() { return /^strict$/i.test((env.WECRAWL_ROBOTS || '').trim()); },
+  /** A server open to everybody ("wecrawl serve --public"): how many tool calls it takes, per client and minute, and at the same time. */
+  get publicRate() { return Math.max(1, int('WECRAWL_PUBLIC_RATE', 60)); },
+  get publicParallel() { return Math.max(1, int('WECRAWL_PUBLIC_PARALLEL', 4)); },
   get noCache() { return flag('WECRAWL_NO_CACHE'); },
   get noSandbox() { return flag('WECRAWL_NO_SANDBOX'); },
   /**

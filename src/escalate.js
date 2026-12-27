@@ -46,7 +46,7 @@ export function looksScripted(html) {
  */
 export function shouldEscalate(page, result, o) {
   if (o.render !== 'auto') return false;
-  if (!page || page.rendered || page.kind !== 'html') return false;
+  if (!page || page.whole || page.rendered || page.kind !== 'html') return false;
   if ((o.actions && o.actions.length) || o.waitFor || o.useProfile) return false;
   if (!result || !result.outcome) return false;
   const short = result.outcome.code === 'ok' && result.outcome.chars < SHORT_BELOW && !(o.includeTags && o.includeTags.length);

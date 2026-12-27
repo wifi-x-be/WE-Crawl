@@ -8,6 +8,7 @@ import { refused, sandbox, sleep, startSite, withEnv } from './helpers.js';
 import { ARTICLE, LATIN1_MARKDOWN, LATIN1_PAGE, articleMarkdown, pdfSaying, statusPage } from './fixtures.js';
 
 sandbox();
+process.env.WECRAWL_ROBOTS = 'strict'; // the rules of robots.txt for every read; one page asked for by its address: test/asked.test.js
 const { batchScrape, callTool, closeBrowsers, crawlSite, extract, mapSite, scrape } = await import('../src/index.js');
 const { receiptOf } = await import('../src/scrape.js');
 const { closeConnections } = await import('../src/net.js');

@@ -1,0 +1,27 @@
+{
+  "name": "we-crawl",
+  "displayName": "WE-Crawl: web reader for your AI",
+  "description": "Your AI reads any web page, video transcript or PDF as clean Markdown, with a receipt. Free, on your machine, no account, no key.",
+  "version": "2.4.0",
+  "publisher": "wifi-x",
+  "license": "AGPL-3.0-only",
+  "icon": "icon.png",
+  "galleryBanner": { "color": "#0086CD", "theme": "dark" },
+  "homepage": "https://github.com/wifi-x-be/WE-Crawl#readme",
+  "repository": { "type": "git", "url": "https://github.com/wifi-x-be/WE-Crawl.git", "directory": "editors/vscode" },
+  "bugs": { "url": "https://github.com/wifi-x-be/WE-Crawl/issues" },
+  "categories": ["AI", "Chat", "Other"],
+  "keywords": ["wecrawl", "we-crawl", "wifix", "wifi-x", "mcp", "web scraping", "web search", "markdown", "crawler", "youtube transcript", "ai agent"],
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "extensionKind": ["ui", "workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true }, "virtualWorkspaces": true },
+  "contributes": {
+    "mcpServerDefinitionProviders": [{ "id": "wecrawl", "label": "WE-Crawl" }],
+    "commands": [
+      { "command": "wecrawl.read", "title": "Read a web page or a video", "category": "WE-Crawl" },
+      { "command": "wecrawl.search", "title": "Search the web", "category": "WE-Crawl" }
+    ]
+  }
+}

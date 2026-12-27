@@ -11,6 +11,7 @@ import { CLI, ROOT, call, cli, freePort, sandbox, startMcp, startSite, textOf, u
 import { ARTICLE, priceList, statusPage } from './fixtures.js';
 
 sandbox();
+process.env.WECRAWL_ROBOTS = 'strict'; // the rules of robots.txt for every read; one page asked for by its address: test/asked.test.js
 const lib = await import('../src/index.js');
 const { closeConnections } = await import('../src/net.js');
 

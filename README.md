@@ -60,7 +60,7 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 - **Free.** No payment, no paid tier, no feature kept back.
 - **Local.** It runs on your machine. No WE-CRAWL account, no API key, no server of ours in the middle: it connects straight to the site it reads. It keeps a small cache in `~/.wecrawl`. The one other thing it contacts on its own account is the public [count of users and pages](#the-count-of-users-and-pages), which you can switch off.
 - **No npm dependencies.** Pages that need JavaScript, screenshots and some search engines use a browser you already have (Chrome, Edge, Brave or Chromium). Without one, plain pages still work.
-- **Polite and safe by default.** It follows `robots.txt` and refuses private or local addresses. Both can be switched off by the person running it (see [Settings](#settings)).
+- **Polite and safe by default.** Whatever follows or lists pages obeys `robots.txt`. One page you ask for by its address is read as your browser would read it, unless the site closes it to WECRAWL by name; `WECRAWL_ROBOTS=strict` applies every rule there too. Private and local addresses are refused (see [Settings](#settings)).
 - **One install, four ways to use it:** an MCP server for your AI, a command line, a local HTTP API on `127.0.0.1`, and a library.
 
 ---
@@ -84,7 +84,19 @@ wecrawl doctor
 
 ## What it does
 
-Besides turning any page into clean Markdown, six things made for AI agents.
+Besides turning any page into clean Markdown, seven things made for AI agents.
+
+### What is said in a video
+
+Give the address of a video. You get what is written about it and what is said in it, minute by minute, from its subtitles. Ask a question, and only the passages that answer come back.
+
+```bash
+wecrawl scrape "https://www.youtube.com/watch?v=<id>" --query "the price"
+wecrawl search "fiber network" --source tv      # words spoken on television, with their minute
+wecrawl search "radio repair" --source videos
+```
+
+YouTube (needs a browser on your machine), Dailymotion, TED, TikTok, PeerTube sites, and any page whose player carries its subtitles. A video without subtitles is not listened to: WE-CRAWL says so.
 
 ### Outline first
 
@@ -164,6 +176,18 @@ With `--json`, the same receipt comes as data (shortened here):
 
 ---
 
+## New in 2.4
+
+- **Videos.** What is said in them, with the minute, from their subtitles: see [above](#what-is-said-in-a-video).
+- **Television and radio.** `--source tv` and `--source radio` search the words spoken on air, kept by the Internet Archive.
+- **Social networks, as far as they allow.** Facebook pages and Telegram channels are read through the window these networks offer to other sites. Instagram, Threads and X mostly show a sign-in page: WE-CRAWL says so instead of handing it to you as content.
+- **A server for assistants.** `wecrawl serve --public` answers MCP at an address: see [below](#a-server-for-online-assistants).
+- **One click, and many more AIs.** An extension for VS Code and the editors made from it, a one-click bundle for Claude Desktop, and nine more programs in `wecrawl setup`: see [your AI](#connect-your-ai-agent).
+- **Changed: `robots.txt` and a single page.** A page you ask for by its address is now read even when a site keeps crawlers out in general. The receipt says so. Crawls, maps, lists and searches follow the rules as before, and `WECRAWL_ROBOTS=strict` brings the old behaviour back.
+
+<details>
+<summary>Earlier versions: 2.3, 2.2, 2.1, 2.0</summary>
+
 ## New in 2.3
 
 - **A count of users and pages.** Two public totals, no address and no identifier, and one setting to switch it off: see [the details](#the-count-of-users-and-pages).
@@ -193,7 +217,6 @@ wecrawl scrape https://example.com/article --with-me
 
 What 2.1 does not change: it reads about as many web pages as 2.0. A site that refuses robots stays refused, a scanned document (a picture) is not read, and neither are Office files of before 2007 (.doc, .xls, .ppt).
 
----
 
 ## New in 2.0
 
@@ -204,6 +227,8 @@ What 2.1 does not change: it reads about as many web pages as 2.0. A site that r
 - **Structured data without a model.** `extract` reads a page's application state, microdata and listing cards, and fills a JSON Schema you give it.
 
 Details, and what changes for 1.x users: [CHANGELOG.md](CHANGELOG.md).
+
+</details>
 
 ---
 
@@ -227,7 +252,23 @@ PDF, Word, Excel, PowerPoint and OpenDocument files are read too. `wecrawl --hel
 
 ## Connect your AI agent
 
-WE-CRAWL speaks MCP over stdio. Add this entry to your client's MCP settings, restart the client, and the six tools appear. It is the same entry for any MCP client:
+WE-CRAWL works with any AI that speaks MCP, the common plug of AI programs. Find yours:
+
+| Your AI | How |
+|---|---|
+| **Claude Desktop** | Download [we-crawl.mcpb](https://github.com/wifi-x-be/WE-Crawl/releases/latest/download/we-crawl.mcpb) and open it: one click on Install |
+| **VS Code** (Copilot) | Download [we-crawl.vsix](https://github.com/wifi-x-be/WE-Crawl/releases/latest/download/we-crawl.vsix), then Extensions panel, `…` menu, *Install from VSIX* |
+| **Editors made from VS Code**: Cursor, Windsurf, VSCodium, Kiro, Antigravity | The same `we-crawl.vsix`, or `wecrawl setup` for Cursor, Kiro and Antigravity |
+| **Other editors**: Visual Studio, Zed, JetBrains (Junie) | `wecrawl setup` |
+| **In the terminal**: Claude Code, Codex, Gemini CLI, Copilot CLI, Qwen Code, Kimi Code, Cline, Devin, Warp | `wecrawl setup` |
+| **Other programs on your computer**: LM Studio, Goose, Jan, AnythingLLM, LibreChat, OpenCode, Roo Code, Mistral Vibe | The entry below, in their MCP settings (some write it in their own way) |
+| **Online assistants**: ChatGPT, Claude on the web, Mistral Le Chat, Perplexity, Grok, Copilot Studio, Manus, HuggingChat | By address: [a server for online assistants](#a-server-for-online-assistants) |
+| **Automation**: n8n, Zapier, Dify | By address, the same way |
+| **Your own code**: OpenAI, Gemini, Mistral and Claude APIs, LangChain, LlamaIndex, Langflow | MCP, or the [HTTP API](#local-http-api), or the [library](#library) |
+
+This table follows what each program says of itself. We tried the VS Code extension in VS Code; if one of the others gives you trouble, [tell us](https://github.com/wifi-x-be/WE-Crawl/issues).
+
+### The entry, for any MCP program
 
 ```json
 {
@@ -240,7 +281,9 @@ WE-CRAWL speaks MCP over stdio. Add this entry to your client's MCP settings, re
 }
 ```
 
-Or let WE-CRAWL write it for you (without installing: `npx -y github:wifi-x-be/WE-Crawl setup`):
+### Let WE-CRAWL write it
+
+Without installing anything: `npx -y github:wifi-x-be/WE-Crawl setup`
 
 ```bash
 wecrawl setup            # shows what it would write, then asks
@@ -248,9 +291,7 @@ wecrawl setup --dry-run  # shows it, writes nothing
 wecrawl setup --remove   # takes the entry out again
 ```
 
-It knows where Claude Desktop, Cursor, Copilot (VS Code), Gemini CLI, Codex and Devin keep their MCP settings. It adds the one entry named `wecrawl` and leaves every other line of the file as it was; a copy of each file is kept next to it first. A file it cannot read with certainty (one with comments, for example) is not changed: it shows the lines to add. For Claude Code it gives the one command to run. In a script, where there is nobody to ask, add `--yes`.
-
-Works with Claude and other AI agents.
+It looks for sixteen programs, adds the one entry named `wecrawl` and leaves every other line of the file as it was; a copy of each file is kept next to it first. A file it cannot read with certainty (one with comments, for example) is not changed: it shows the lines to add. For Claude Code it gives the one command to run. In a script, where there is nobody to ask, add `--yes`.
 
 ---
 
@@ -280,6 +321,18 @@ curl -X POST http://127.0.0.1:3777/v2/scrape \
 ```
 
 `POST /v2/scrape`, `/v2/search`, `/v2/map`, `/v2/crawl` and `/v2/batch/scrape`; a crawl or a batch is a job, read with `GET` and stopped with `DELETE`. `GET /v2` lists them. What this server does not do (a summary written by an AI, a stealth proxy, a webhook) is named in `warning`, never done silently in another way. To listen on another address you must set `WECRAWL_API_KEY`; clients then send `Authorization: Bearer <key>`.
+
+---
+
+## A server for online assistants
+
+ChatGPT, Claude on the web, Mistral Le Chat, Perplexity, Grok, Copilot Studio, Manus, and automation tools such as n8n or Zapier do not start a program on your machine: they take the address of an MCP server (often called a custom connector, in their settings; some keep it for paid plans). On a machine of your own that is online:
+
+```bash
+wecrawl serve --public --port 8080      # MCP on /mcp, and nothing else
+```
+
+Put it behind HTTPS, then give your assistant `https://<your address>/mcp`. The tools only read, private addresses are always refused, there is no key, and calls are limited. Do not run it on your work computer.
 
 ---
 
@@ -322,6 +375,8 @@ Settings are environment variables. The common ones:
 | `WECRAWL_SEARXNG_URL` | Use your own SearXNG instance for web search. |
 | `WECRAWL_ALLOWED_HOSTS` | Read only these sites, for example `docs.python.org, *.github.com`. |
 | `WECRAWL_IGNORE_ROBOTS=1` | Do not apply `robots.txt`, for pages you are entitled to read. |
+| `WECRAWL_ROBOTS=strict` | Apply the general rules of `robots.txt` to a single page asked for by its address too. |
+| `WECRAWL_PUBLIC_RATE`, `WECRAWL_PUBLIC_PARALLEL` | Limits of a public server: calls a minute per client (default 60), calls at the same time (default 4). |
 | `WECRAWL_ALLOW_PRIVATE=1` | Allow private and local addresses, on your own machine. |
 | `WECRAWL_API_KEY` | Key required by the HTTP API when it listens beyond `127.0.0.1`. |
 
@@ -343,7 +398,7 @@ The code is one short file: [`src/counter.js`](src/counter.js).
 
 WE-CRAWL is free, and it stays free and complete whether or not anyone gives a cent. If it helps you, you will be able to leave a donation to support the WIFI·X open tools. There is no link yet; when it opens, it goes here.
 
-Questions and bugs: [GitHub issues](https://github.com/wifi-x-be/WE-Crawl/issues). Security reports: see [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+Questions and bugs: [GitHub issues](https://github.com/wifi-x-be/WE-Crawl/issues). Security reports: see [SECURITY.md](SECURITY.md). Privacy: [PRIVACY.md](PRIVACY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

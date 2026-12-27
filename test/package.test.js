@@ -48,7 +48,7 @@ describe('package.json', () => {
   });
 
   it('lists in "files" what is published, and what it lists exists', () => {
-    assert.deepEqual(pkg.files, ['bin', 'src', 'README.md', 'README.fr.md', 'LICENSE', 'COMMERCIAL.md', 'CHANGELOG.md']);
+    assert.deepEqual(pkg.files, ['bin', 'src', 'README.md', 'README.fr.md', 'LICENSE', 'COMMERCIAL.md', 'CHANGELOG.md', 'PRIVACY.md']);
     for (const entry of pkg.files.filter((e) => !/\.md$/.test(e))) assert.ok(fs.existsSync(path.join(ROOT, entry)), `${entry} is listed but missing`);
     assert.ok(fs.statSync(path.join(ROOT, 'bin')).isDirectory());
     assert.ok(fs.statSync(path.join(ROOT, 'src')).isDirectory());
@@ -188,9 +188,10 @@ describe('the six tools, said three ways', () => {
 
   // Every client sends these definitions in every conversation, so each character is paid again and again.
   // Measured on 2026-12-15: 18957 characters for MCP, 13456 after the agent-output package cut the wording, 13811 once the
-  // fallback option joined scrape and batch, 14103 with the sources option of search. The budget is just above, so that a new option
+  // fallback option joined scrape and batch, 14103 with the sources option of search,
+  // 14588 with videos, television and radio (2.4: an AI that is not told about them never asks for them). The budget is just above, so that a new option
   // is possible but a big growth is noticed and decided on purpose.
-  const BUDGET = 14500;
+  const BUDGET = 14700;
 
   const checkSchema = (schema, where) => {
     assert.equal(schema.type, 'object', `${where}: type`);

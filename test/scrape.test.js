@@ -5,6 +5,7 @@ import { refused, sandbox, startSite, withEnv } from './helpers.js';
 import { ARTICLE, ARTICLE_TEXT, FEED, LATIN1_MARKDOWN, LATIN1_PAGE, ORDERS, PNG_BYTES, RELEASE_NOTES, articleMarkdown, pdfSaying, priceList, statusPage, trapPage } from './fixtures.js';
 
 sandbox();
+process.env.WECRAWL_ROBOTS = 'strict'; // the rules of robots.txt for every read; one page asked for by its address: test/asked.test.js
 const { VERSION, callTool, closeBrowsers, htmlToMarkdown, scrape } = await import('../src/index.js');
 const { closeConnections } = await import('../src/net.js');
 

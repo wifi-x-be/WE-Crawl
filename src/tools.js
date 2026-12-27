@@ -94,6 +94,7 @@ const ago = (s) => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` :
 const ROBOTS_SAID = {
   allowed: 'robots.txt allows it',
   no_rules: 'no robots.txt rule applies',
+  asked: 'robots.txt keeps crawlers out; this one page was asked for by its address',
   ignored: 'robots.txt ignored (set by the user)',
   unreadable: 'robots.txt gave no rules (its answer was not HTTP)',
   unreachable: 'robots.txt did not answer (page asked for directly)',
@@ -349,11 +350,14 @@ function personOf(args, hooks = {}) {
   return { ...args, on_wait: hooks.onWait, signal: hooks.signal };
 }
 
+/** A page read for a list (a job of several addresses) is not the one page a person asked for: robots.txt applies in full. */
+const oneOfMany = (hooks) => (hooks && hooks.list ? { direct: true } : {});
+
 export const TOOLS = [
   {
     name: 'wecrawl_scrape',
     title: 'Read a web page',
-    description: 'Read one web page as clean Markdown (JavaScript pages, PDF, RSS and JSON too). Long pages come in parts (start_index). ' +
+    description: 'Read one web page as clean Markdown (JavaScript pages, PDF, RSS and JSON too; for a video, what is said in it, from its subtitles). Long pages come in parts (start_index). ' +
       'To spend less: formats ["outline"] then one section, query for only the matching passages, or max_tokens. ' +
       'The answer states its outcome (empty or thin pages are flagged) and carries a receipt: pass its fingerprint as known_fingerprint to learn whether the page changed. ' +
       'Hidden text written as orders to an AI is set aside.',
@@ -384,7 +388,7 @@ export const TOOLS = [
     },
     async run(args, hooks) {
       const url = need(args, 'url');
-      args = personOf(args, hooks);
+      args = { ...personOf(args, hooks), ...oneOfMany(hooks) };
       // With a query the answer is a handful of passages: their size is set by the reader, not by the page-sized default.
       return scrape(url, args.query && args.max_length == null ? args : { max_length: 40000, ...args });
     },
@@ -400,7 +404,8 @@ export const TOOLS = [
     description: 'Search the web and get titles, addresses and snippets. No account or key: it asks public search engines the way a ' +
       'browser would and falls back from one to the next. Set scrape_results to also read the top results in the same call: of each ' +
       'page you get the passages that match your query, not its first lines, with the receipt of the read. Use it to find pages when ' +
-      'you do not have an address yet. Papers, packages, repositories, entities and discussions also come typed from public APIs.',
+      'you do not have an address yet. Papers, packages, repositories, entities and discussions also come typed from public APIs. ' +
+      'sources "tv", "radio", "subtitles" search the words spoken on air and in videos; "videos" and "said" ask several at once.',
     inputSchema: {
       type: 'object', required: ['query'], additionalProperties: false,
       properties: {
@@ -427,7 +432,7 @@ export const TOOLS = [
       const lines = [`Search: "${r.query}" - ${r.results.length} result${r.results.length === 1 ? '' : 's'} (${r.engine}${r.cached ? ', from cache' : ''})`];
       for (const w of r.warnings || []) lines.push(`Note: ${w}`);
       for (const x of r.results) {
-        const tag = x.source ? `  [${[x.source, x.kind, x.date].filter(Boolean).join(' \u00B7 ')}]` : '';
+        const tag = x.source ? `  [${[...new Set([x.source, x.kind, x.date])].filter(Boolean).join(' \u00B7 ')}]` : '';
         lines.push('', `${x.position}. ${x.title}${tag}`, `   ${x.url}`);
         if (x.authors) lines.push(`   by ${x.authors.join(', ')}`);
         if (x.snippet) lines.push(`   ${x.snippet}`);
@@ -577,7 +582,7 @@ export const TOOLS = [
       },
     },
     async run(args, hooks) {
-      return extract(need(args, 'url'), personOf(args, hooks));
+      return extract(need(args, 'url'), { ...personOf(args, hooks), ...oneOfMany(hooks) });
     },
     format(r) {
       let json = JSON.stringify(r); // compact: indentation is tokens the reader pays for
@@ -588,6 +593,47 @@ export const TOOLS = [
 ];
 
 export const toolByName = (name) => TOOLS.find((t) => t.name === name) || null;
+
+// ---------------------------------------------------------------------------------------------
+// The tools of a server open to everybody ("wecrawl serve --public")
+// ---------------------------------------------------------------------------------------------
+
+// Taken out there: what acts on a page, what belongs to the person at the machine, what is kept between two calls
+// (one caller would read the traces of another), and regular expressions (a bad one can hold the whole server).
+const NOT_IN_PUBLIC = new Set(['actions', 'use_profile', 'with_me', 'max_age', 'full_page', 'include', 'exclude', 'timeout']);
+const PUBLIC_FORMATS = FORMATS.filter((f) => !['screenshot', 'network', 'changes'].includes(f));
+const PUBLIC_LIMITS = {
+  wecrawl_search: { scrape_results: { maximum: 3 } },
+  wecrawl_map: { limit: { maximum: 500 } },
+  wecrawl_crawl: { max_pages: { maximum: 10, default: 5 }, time_budget: { maximum: 45, default: 45 } },
+  wecrawl_batch_scrape: { urls: { maxItems: 8, description: 'Addresses, 8 at most.' } },
+};
+
+function publicTool(t) {
+  const properties = {};
+  for (const [name, schema] of Object.entries(t.inputSchema.properties)) {
+    // "include" of extract is a list of parts, not of regular expressions.
+    if (NOT_IN_PUBLIC.has(name) && !(t.name === 'wecrawl_extract' && name === 'include')) continue;
+    const s = { ...schema, ...((PUBLIC_LIMITS[t.name] || {})[name] || {}) };
+    if (s.default !== undefined && s.maximum !== undefined && s.default > s.maximum) s.default = s.maximum;
+    if (name === 'formats') s.items = { ...s.items, enum: PUBLIC_FORMATS };
+    properties[name] = s;
+  }
+  if (properties.formats) properties.formats.description = 'outline: headings with section sizes.';
+  return { ...t, open: true, inputSchema: { ...t.inputSchema, properties } };
+}
+let publicList = null;
+const publicTools = () => (publicList ||= TOOLS.map(publicTool));
+
+/** The limits of a public server, for the options that were not given. */
+function publicDefaults(tool, args) {
+  const out = { ...args };
+  for (const name of Object.keys(PUBLIC_LIMITS[tool.name] || {})) {
+    const s = tool.inputSchema.properties[name];
+    if (out[name] === undefined && s && s.default !== undefined) out[name] = s.default;
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------------------------
 // The arguments, checked against the schema before a tool runs: MCP, HTTP and the command line give the same answer
@@ -716,7 +762,7 @@ function checkValue(value, s, path) {
  */
 export function checkArguments(tool, args) {
   const { properties, required = [] } = tool.inputSchema;
-  const unlisted = UNLISTED.get(tool.name) || [];
+  const unlisted = tool.open ? [] : UNLISTED.get(tool.name) || [];
   const out = {};
   for (const written of Object.keys(args)) {
     const name = snakeCase(written);
@@ -786,12 +832,16 @@ export function assertEnabled(name, env = process.env) {
 // scrape and extract can click and type in a page (actions, use_profile): they are not read-only. The others only read.
 const ACTS = new Set(['wecrawl_scrape', 'wecrawl_extract']);
 
-/** Tool list in the shape MCP expects. */
-export function mcpTools() {
-  return enabledTools().map((t) => ({
-    name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-    annotations: { readOnlyHint: !ACTS.has(t.name), destructiveHint: false, idempotentHint: !ACTS.has(t.name), openWorldHint: true },
-  }));
+/** Tool list in the shape MCP expects. open: the list of a server open to everybody, where every tool only reads. */
+export function mcpTools({ open = false } = {}) {
+  const list = open ? publicTools().filter((t) => enabledTools().some((x) => x.name === t.name)) : enabledTools();
+  return list.map((t) => {
+    const reads = open || !ACTS.has(t.name);
+    return {
+      name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
+      annotations: { readOnlyHint: reads, destructiveHint: false, idempotentHint: reads, openWorldHint: true },
+    };
+  });
 }
 
 /** Tool list in the OpenAI "function calling" shape, accepted by most other model APIs and frameworks. */
@@ -816,10 +866,14 @@ export function emptyPageOf(name, data) {
  * max_tokens and links shape the text sent and never the data: they are taken out of the arguments here.
  */
 export async function callTool(name, args = {}, hooks = {}) {
-  const tool = toolByName(name);
+  const tool = hooks.open ? publicTools().find((t) => t.name === name) : toolByName(name);
   if (!tool) throw new WecrawlError('invalid_argument', `Unknown tool "${name}". Available: ${TOOLS.map((t) => t.name).join(', ')}.`);
   if (args === null || typeof args !== 'object' || Array.isArray(args)) throw new WecrawlError('invalid_argument', 'Tool arguments must be an object.');
-  const { max_tokens: maxTokens, links, ...given } = checkArguments(tool, args);
+  const checked = checkArguments(tool, args);
+  if (tool.open && Array.isArray(checked.urls) && checked.urls.length > PUBLIC_LIMITS.wecrawl_batch_scrape.urls.maxItems) {
+    throw new WecrawlError('invalid_argument', `At most ${PUBLIC_LIMITS.wecrawl_batch_scrape.urls.maxItems} addresses per call on this public server.`);
+  }
+  const { max_tokens: maxTokens, links, ...given } = tool.open ? publicDefaults(tool, checked) : checked;
   const run = { ...given };
   if (maxTokens && name === 'wecrawl_scrape' && run.max_length == null) run.max_length = latinChars(maxTokens);
   let data;

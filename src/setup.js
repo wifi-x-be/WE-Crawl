@@ -32,7 +32,7 @@ const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
 /**
  * The programs this command knows, with the file each one reads its MCP servers from.
- * kind: json (a JSON file with an "mcpServers" object), toml (Codex), command (the program is asked to do it itself).
+ * kind: json (a JSON file with an "mcpServers" object, or the one named by key), toml (Codex), command (the program is asked to do it itself).
  * @param {{home?: string, platform?: string, env?: object}} [where] defaults to this computer and this user
  */
 export function programs({ home = os.homedir(), platform = process.platform, env = process.env } = {}) {
@@ -51,6 +51,16 @@ export function programs({ home = os.homedir(), platform = process.platform, env
     { id: 'gemini', name: 'Gemini CLI', kind: 'json', file: at('.gemini', 'settings.json') },
     { id: 'codex', name: 'Codex', kind: 'toml', file: at('.codex', 'config.toml') },
     { id: 'devin', name: 'Devin', kind: 'json', file: settings('devin', 'mcp_config.json') },
+    { id: 'cline', name: 'Cline (CLI)', kind: 'json', file: env.CLINE_MCP_SETTINGS_PATH || at('.cline', 'data', 'settings', 'cline_mcp_settings.json') },
+    { id: 'kiro', name: 'Kiro', kind: 'json', file: at('.kiro', 'settings', 'mcp.json'), folder: at('.kiro') },
+    { id: 'junie', name: 'Junie (JetBrains)', kind: 'json', file: at('.junie', 'mcp', 'mcp.json'), folder: at('.junie') },
+    { id: 'antigravity', name: 'Antigravity', kind: 'json', file: at('.gemini', 'config', 'mcp_config.json') },
+    { id: 'warp', name: 'Warp', kind: 'json', file: at('.warp', '.mcp.json') },
+    { id: 'qwen', name: 'Qwen Code', kind: 'json', file: at('.qwen', 'settings.json') },
+    { id: 'kimi', name: 'Kimi Code', kind: 'json', file: path.join(env.KIMI_CODE_HOME || at('.kimi-code'), 'mcp.json') },
+    { id: 'zed', name: 'Zed', kind: 'json', key: 'context_servers', file: platform === 'win32' ? path.join(roaming, 'Zed', 'settings.json') : at('.config', 'zed', 'settings.json') },
+    ...(platform === 'win32' ? [{ id: 'visual-studio', name: 'Visual Studio', kind: 'json', key: 'servers', file: at('.mcp.json'),
+      folder: path.join(env.LOCALAPPDATA || at('AppData', 'Local'), 'Microsoft', 'VisualStudio') }] : []),
   ];
 }
 
@@ -174,8 +184,9 @@ function withMember(text, open, key, value, unit, eol) {
 
 function inJson(program, start, o) {
   const want = entryOf(program, start);
-  const paste = pretty({ mcpServers: { [NAME]: want } }, '  ');
-  const lines = [`"${NAME}": ${JSON.stringify(want)}   (under "mcpServers")`];
+  const list = program.key ?? 'mcpServers';
+  const paste = pretty({ [list]: { [NAME]: want } }, '  ');
+  const lines = [`"${NAME}": ${JSON.stringify(want)}   (under "${list}")`];
   let raw = '';
   try { raw = fs.readFileSync(program.file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '';
@@ -186,7 +197,7 @@ function inJson(program, start, o) {
     // A file that cannot be read with certainty is left alone. To take the entry out, it is enough to know that
     // the name is nowhere in it.
     const unread = (reason) => (!o.remove ? byHand(reason, { paste })
-      : text.includes(`"${NAME}"`) ? byHand(reason, { advice: `Take the entry "${NAME}" out of "mcpServers" yourself.` }) : { status: 'absent' });
+      : text.includes(`"${NAME}"`) ? byHand(reason, { advice: `Take the entry "${NAME}" out of "${list}" yourself.` }) : { status: 'absent' });
     try { data = JSON.parse(text); } catch { return unread('it holds comments, or something that is not plain JSON'); }
     if (!isObject(data)) return unread('it does not hold a JSON object');
   }
@@ -198,10 +209,10 @@ function inJson(program, start, o) {
   const indent = /^([ \t]+)\S/m.exec(text)?.[1];
   const unit = indent === undefined ? '  ' : indent.includes('\t') ? '\t' : indent.slice(0, 8);
   const top = text.indexOf('{');
-  const holders = membersOf(text, top).members.filter((m) => m.key === 'mcpServers');
-  if (holders.length > 1) return byHand('it holds "mcpServers" twice', { paste });
+  const holders = membersOf(text, top).members.filter((m) => m.key === list);
+  if (holders.length > 1) return byHand(`it holds "${list}" twice`, { paste });
   const holder = holders[0];
-  if (holder && text[holder.valueStart] !== '{') return byHand('its "mcpServers" is not a list of named servers', { paste });
+  if (holder && text[holder.valueStart] !== '{') return byHand(`its "${list}" is not a list of named servers`, { paste });
   const inside = holder ? membersOf(text, holder.valueStart) : { members: [] };
   const mine = inside.members.filter((m) => m.key === NAME);
   if (mine.length > 1) return byHand(`it holds the entry "${NAME}" twice`, { paste });
@@ -217,24 +228,24 @@ function inJson(program, start, o) {
     const [previous, following] = [inside.members[at - 1], inside.members[at + 1]];
     // With its comma: the one after it, or the one before it when it is the last of the list.
     next = following ? cut(entry.keyStart, following.keyStart) : previous ? cut(previous.valueEnd, entry.valueEnd) : cut(holder.valueStart + 1, inside.close);
-    delete expected.mcpServers[NAME];
+    delete expected[list][NAME];
     did = 'removed';
   } else {
-    if (entry && same(data.mcpServers[NAME], want)) return { status: 'unchanged' };
+    if (entry && same(data[list][NAME], want)) return { status: 'unchanged' };
     if (entry && !o.force) return { status: 'kept' };
     if (entry) {
       const pad = ownLine(text, entry.keyStart);
       next = `${text.slice(0, entry.valueStart)}${pad === null ? JSON.stringify(want) : pretty(want, unit, pad).replace(/\n/g, eol)}${text.slice(entry.valueEnd)}`;
     } else if (holder) next = withMember(text, holder.valueStart, NAME, want, unit, eol);
-    else next = withMember(text, top, 'mcpServers', { [NAME]: want }, unit, eol);
-    if (!isObject(expected.mcpServers)) expected.mcpServers = {};
-    expected.mcpServers[NAME] = want;
+    else next = withMember(text, top, list, { [NAME]: want }, unit, eol);
+    if (!isObject(expected[list])) expected[list] = {};
+    expected[list][NAME] = want;
     did = entry ? 'replaced' : 'added';
   }
   // Read once more before it is written: the new text must say what the file said, with or without the entry.
   let check;
   try { check = JSON.parse(next); } catch { check = undefined; }
-  if (!same(check, expected)) return byHand('its layout is not one this command knows', o.remove ? { advice: `Take the entry "${NAME}" out of "mcpServers" yourself.` } : { paste });
+  if (!same(check, expected)) return byHand('its layout is not one this command knows', o.remove ? { advice: `Take the entry "${NAME}" out of "${list}" yourself.` } : { paste });
   return { ...commit(program, `${bom}${next}`, did, o), ...(o.remove ? {} : { lines }) };
 }
 

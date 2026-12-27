@@ -1,0 +1,24 @@
+{
+  "manifest_version": "0.3",
+  "name": "we-crawl",
+  "display_name": "WE-Crawl",
+  "version": "2.4.0",
+  "description": "Your AI reads any web page, video transcript or PDF as clean Markdown, with a receipt. Free, no account.",
+  "long_description": "WE-Crawl by WIFI-X gives your assistant six tools: read a page, read several, search the web, list a site, read a site, extract data. It runs on your machine, needs no account and no key, and gives a receipt with every page (address, date, fingerprint).",
+  "author": { "name": "WIFI-X", "url": "https://github.com/wifi-x-be" },
+  "repository": { "type": "git", "url": "https://github.com/wifi-x-be/WE-Crawl.git" },
+  "homepage": "https://github.com/wifi-x-be/WE-Crawl",
+  "documentation": "https://github.com/wifi-x-be/WE-Crawl#readme",
+  "support": "https://github.com/wifi-x-be/WE-Crawl/issues",
+  "icon": "icon.png",
+  "license": "AGPL-3.0-only",
+  "keywords": ["wecrawl", "we-crawl", "wifix", "wifi-x", "web", "search", "scraping", "markdown", "video transcript"],
+  "privacy_policies": ["https://github.com/wifi-x-be/WE-Crawl/blob/main/PRIVACY.md"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/bin/wecrawl.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/bin/wecrawl.js", "mcp"], "env": {} }
+  },
+  "tools_generated": true,
+  "compatibility": { "platforms": ["win32", "darwin", "linux"], "runtimes": { "node": ">=18.19.0" } }
+}

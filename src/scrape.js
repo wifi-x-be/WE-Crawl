@@ -23,6 +23,7 @@ import { pageRead } from './counter.js';
 import { outcomeOf, visibleChars, THIN_BELOW } from './outcome.js';
 import { escalateIfNeeded } from './escalate.js';
 import { askPerson } from './handover.js';
+import { isPlace, readVideo, signInShell, tracksOf, windowFor } from './places.js';
 
 // The marks our own browser pass leaves on a rendered page (see browser.js): never part of what the site sent.
 const MARK_IN_HTML = new RegExp(` ${HIDDEN_MARK}="[^"]*"`, 'g');
@@ -114,8 +115,9 @@ export function scrapeOptions(o = {}) {
     timeout: clamp(o.timeout, 1000, 180000, config.timeout),
     fallback: fallbackOf(o.fallback),
     // The address was asked for by the person, not chosen by WECRAWL (a crawl, a map, a search set this to false):
-    // a robots.txt that does not answer does not stop it (see assertRobotsAllowed).
-    direct: o.direct !== false,
+    // a robots.txt that does not answer does not stop it. 'page': one single page; a list of pages is true, no more
+    // (see assertRobotsAllowed).
+    direct: o.direct === false ? false : o.direct === true ? true : 'page',
   };
 }
 
@@ -147,7 +149,7 @@ export function needsJavaScript(html) {
 }
 
 const WALL_TITLE = /^\s*(just a moment|attention required|access denied|un instant|one moment|security check|pardon our interruption|verif\w+ (you|that you) are human|(bot|human|robot) (verification|check)|are you a robot|access to this page has been denied|ddos-guard|checking your browser)/i;
-const WALL_TEXT = /verify (you are|that you are|you're) (a )?human|are you a robot|unusual traffic|enable javascript and cookies to continue|testing whether you are a human|what code is in the image|your support id is|press (&|and) hold|pardon our interruption|access to this page has been denied|checking your browser before|incapsula incident|captcha|sorry, you have been blocked|you don't have permission to access [^<]{1,300} on this server/i;
+const WALL_TEXT = /verify (you are|that you are|you're) (a )?human|are you a robot|unusual traffic|enable javascript and cookies to continue|testing whether you are a human|what code is in the image|your support id is|press (&|and) hold|pardon our interruption|access to this page has been denied|checking your browser before|incapsula incident|captcha|drag the slider to fit the puzzle|sorry, you have been blocked|you don't have permission to access [^<]{1,300} on this server/i;
 const WALL_HTML = /captcha-delivery\.com|px-captcha|id=["']anubis_challenge["']|action=["']\/errors\w*\/validateCaptcha["']/i;
 
 function looksLikeChallenge(title, text) {
@@ -341,6 +343,18 @@ export function pageCacheKey(u, mode, o) {
   return JSON.stringify(['page', 2, u.href, mode, o.mobile, o.waitFor, o.actions, ...(o.formats && o.formats.includes('network') ? ['network'] : [])]);
 }
 
+/** The page through the entrance its place offers (see places.js), or null: it is then read like any other. */
+async function placePage(u, o) {
+  const window = windowFor(u);
+  if (!window) return readVideo(u, o);
+  try {
+    const page = await fetchPage(window.url, { ...o, placed: true });
+    if (page.kind !== 'html' || outcomeOf({ markdown: textOf(bodyOf(page.body) || parseHTML('')) }).chars < THIN_BELOW / 3) return null;
+    const { requested, cached, ...kept } = page;
+    return { ...kept, whole: true, warnings: [...page.warnings, window.note] };
+  } catch { return null; }
+}
+
 /**
  * Fetch a page (cache, robots.txt, address guard, static then browser) without formatting it.
  * @returns {Promise<object>} { url, requested, status, kind, body, rendered, cached, warnings, ... }
@@ -369,6 +383,15 @@ export async function fetchPage(input, o) {
 
   let page;
   let plainWall = '';
+  // A video, or a page of a network: the entrance that place offers, when nothing special was asked of the page.
+  if (mode === 'auto' && !o.mobile && !o.includeTags.length && !o.placed && isPlace(u)) {
+    page = await placePage(u, o);
+    if (page) {
+      page.fetch = { at: Date.now(), ...page.fetch, robots };
+      if (cacheable && !(page.video && !page.video.transcript)) await cacheSet(key, page);
+      return { ...page, cached: false, requested: u.href };
+    }
+  }
   if (mode === 'always') {
     try { page = await fetchRendered(u.href, o, wantShot); } catch (e) {
       if (!(e instanceof WecrawlError) || e.code !== 'unsupported_content') throw e;
@@ -411,6 +434,8 @@ export async function fetchPage(input, o) {
     if (wall) throw blockedBySite(page.url, wall);
   }
   if (page.status >= 400) throw httpError(page.status, page.url, page.rendered);
+  // A player with subtitles in the page: what is said in the video belongs to what the page says.
+  if (page.kind === 'html' && /<track\b/i.test(page.body)) page.said = await tracksOf(page.body, page.url, o);
   page.fetch = { at: Date.now(), ...page.fetch, robots };
   // Kept without the word about robots.txt: a later read checks robots.txt again and says what it finds then.
   if (cacheable && !page.warnings.length) {
@@ -699,8 +724,14 @@ export function present(page, o) {
     if (chosen) {
       node = chosen;
       if (!chosen.children.length) warnings.push(`Nothing on this page matches include_tags (${includeTags.join(', ')}).`);
-    } else if (o.onlyMainContent) ({ node, heading, method, warning } = extractMain(root, { pageUrl: page.url, reparse }));
+    } else if (page.whole) method = 'whole_page';
+    else if (o.onlyMainContent) ({ node, heading, method, warning } = extractMain(root, { pageUrl: page.url, reparse }));
     markdown = toMarkdown(node, { baseUrl: base });
+    if (page.said && !chosen) {
+      const tree = parseHTML(`<html><body>${page.said}</body></html>`);
+      if (guard) found.push(...shieldTree(tree, { stats }));
+      markdown = `${markdown.trim()}\n\n${toMarkdown(find(tree, (n) => n.tag === 'body') || tree, { baseUrl: base }).trim()}`;
+    }
     if (!chosen && visibleChars(markdown) < THIN_BELOW) {
       // Next to nothing in the page itself: some shops and sites send the text of the page as data, for a script to show.
       const carried = carriedText(parseHTML(page.body), (text) => !guard || !readsLikeOrders(text).length);
@@ -793,6 +824,8 @@ export function present(page, o) {
     }
   }
   out.title = metadata.title || '';
+  if (page.video) out.video = page.video;
+  if (page.kind === 'html' && !hasPassword && signInShell(page.url, out.title, markdown)) hasPassword = true;
   out.outcome = { ...outcomeOf({ markdown, kind: page.kind, hasPassword, passwordElsewhere }), via: page.archive ? 'archive' : page.record ? 'record' : page.person ? 'person' : page.rendered ? 'browser' : 'request', escalated: false };
   if (out.outcome.code !== 'ok' && out.outcome.code !== 'thin' && markdown.trim()) warnings.push(out.outcome.reason);
   // raw_html is given as it came: the blocks the shield set aside (none with the shield off) are still in it.
@@ -1048,6 +1081,7 @@ export const SECOND_ROUND = { pages: 50 };
  */
 export async function batchScrape(urls, options = {}, concurrency = 3, hooks = {}) {
   const o = scrapeOptions(options);
+  if (o.direct) o.direct = true; // a list is not one page asked for by a person: robots.txt applies in full
   const given = urls == null ? [] : (Array.isArray(urls) ? urls : [urls]);
   // An entry that is not an address in text is a mistake in the call: said before anything is read, not dropped in silence.
   const bad = given.findIndex((u) => typeof u !== 'string' || !u.trim());

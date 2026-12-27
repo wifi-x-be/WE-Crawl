@@ -6,6 +6,7 @@ import { sandbox, startSite, withEnv, refused } from './helpers.js';
 import { ARTICLE } from './fixtures.js';
 
 sandbox();
+process.env.WECRAWL_ROBOTS = 'strict'; // the rules of robots.txt for every read; one page asked for by its address: test/asked.test.js
 const { forgetArchive, LIMITS } = await import('../src/archive.js');
 const { readOne, scrapeOptions, batchScrape } = await import('../src/scrape.js');
 const { paperIn } = await import('../src/doors.js');

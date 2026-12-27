@@ -28,7 +28,7 @@ Usage
   wecrawl extract <url> [options]     structured data as JSON
   wecrawl watch <url> [options]       what changed on a page since the last look
   wecrawl mcp                         start the MCP server (for any MCP client: VS Code, Cursor...)
-  wecrawl serve [--port 3777]         start the local HTTP API
+  wecrawl serve [--port 3777]         start the local HTTP API (and MCP over HTTP, on /mcp)
   wecrawl login <url>                 sign in to a site once, in WECRAWL's own browser profile
   wecrawl doctor                      check that everything works on this machine
   wecrawl setup [program...]          add WECRAWL to the AI programs on this computer (shows first, then asks)
@@ -78,6 +78,7 @@ search
   --limit <n>  --engine <auto|duckduckgo|bing|startpage|searxng|brave>
   --country <be>  --language <fr>  --time <day|week|month|year>  --site <example.com>
   --source <auto|web|arxiv,github,...>  structured sources: wikipedia wikidata arxiv openalex crossref github npm pypi hn marginalia
+                       tv radio (what was said on air) subtitles youtube peertube; or a group: videos, said
   --read <n>           also read the top n results: the passages that match the query
   --whole              with --read: the beginning of each page instead of the matching passages
 
@@ -112,12 +113,16 @@ watch
 serve
   --port <n>           the port to listen on, 0 to 65535 (default WECRAWL_PORT, then 3777; 0 = any free port)
   --host <address>     the address to listen on (default 127.0.0.1); any but 127.0.0.1, localhost, ::1 needs WECRAWL_API_KEY
+  --public             a server for everybody, to add WE-CRAWL by its address to any assistant that takes one:
+                       MCP on /mcp and nothing else, no key, tools that only read, never a private address, a
+                       limit on calls (WECRAWL_PUBLIC_RATE a minute per client, WECRAWL_PUBLIC_PARALLEL at once)
 
 setup
   Adds one entry named "wecrawl" to the MCP settings of the AI programs found here, and touches nothing else in them.
   It shows what it is about to write and asks before writing; a copy of every file is kept next to it first.
   wecrawl setup cursor gemini   only these, also when they were not found (claude-desktop, claude-code, cursor,
-                       copilot (VS Code), gemini, codex, devin)
+                       copilot (VS Code), gemini, codex, devin, cline, kiro,
+                       junie (JetBrains), antigravity, warp, qwen, kimi, zed, visual-studio)
   --dry-run            show what would be written, and stop there
   --yes                write without asking (needed when there is no terminal to ask in)
   --remove             take the entry out again
@@ -127,7 +132,7 @@ setup
 Settings are environment variables (WECRAWL_BROWSER_PATH, WECRAWL_CACHE_TTL, WECRAWL_SEARXNG_URL...):
 see the README. Home page: https://github.com/wifi-x-be/WE-Crawl`;
 
-const BOOLEAN = new Set(['json', 'fresh', 'full', 'mobile', 'profile', 'with-me', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
+const BOOLEAN = new Set(['public', 'json', 'fresh', 'full', 'mobile', 'profile', 'with-me', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
   'outline', 'hidden-text', 'no-shield', 'no-archive', 'whole', 'log', 'resume', 'exit-code', 'dry-run', 'yes', 'remove', 'local', 'force']);
 const REPEATABLE = new Set(['include', 'exclude', 'field', 'section', 'include-tag', 'exclude-tag']);
 
@@ -244,8 +249,8 @@ async function main() {
       const chatty = flags.log === undefined ? (config.log || !!process.stderr.isTTY) : flags.log;
       // Checked here so that the message names the flag; without it, serveHttp reads and checks WECRAWL_PORT.
       const port = flags.port === undefined ? undefined : portNumber(flags.port, '--port');
-      const api = await serveHttp({ ...drop({ port, host: flags.host }), log: chatty ? (l) => process.stderr.write(`${l}\n`) : () => {} });
-      process.stderr.write(`WECRAWL ${VERSION} is listening on ${api.url}  (GET /health, POST /v1/scrape ...). Ctrl+C to stop.\n`);
+      const api = await serveHttp({ ...drop({ port, host: flags.host, open: flags.public || /^(1|true|yes|on)$/i.test(process.env.WECRAWL_PUBLIC || '') || undefined }), log: chatty ? (l) => process.stderr.write(`${l}\n`) : () => {} });
+      process.stderr.write(`WECRAWL ${VERSION} is listening on ${api.url}  (${api.open ? 'public: MCP on /mcp' : 'GET /health, POST /v1/scrape ...'}). Ctrl+C to stop.\n`);
       await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
       await api.close();
       return 0;

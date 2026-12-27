@@ -339,17 +339,17 @@ export function documentOf(page, read, plan, asked, notes = []) {
 }
 
 /* Read one address for a plan: the page, then its data when asked for. */
-async function readDocument(url, plan, signal, notes) {
+async function readDocument(url, plan, signal, notes, list = false) {
   let page = null;
   let read = null;
-  if (plan.readPage) page = (await callTool('wecrawl_scrape', { url, ...plan.args }, { signal })).data;
+  if (plan.readPage) page = (await callTool('wecrawl_scrape', { url, ...plan.args }, { signal, list })).data;
   if (plan.data) {
     const d = plan.data;
     const args = { url, include: [...(page ? [] : ['metadata']), ...(d.emails ? ['emails'] : []), ...(d.phones ? ['phones'] : [])] };
     if (d.schema) args.schema = d.schema;
     if (d.attributes) args.fields = Object.fromEntries(d.attributes.map((a, i) => [`a${i}`, { selector: a.selector, attr: a.attribute, all: true, limit: 1000 }]));
     for (const k of ['wait_for', 'actions', 'mobile', 'max_age', 'timeout']) if (plan.args[k] !== undefined) args[k] = plan.args[k];
-    read = (await callTool('wecrawl_extract', args, { signal })).data;
+    read = (await callTool('wecrawl_extract', args, { signal, list })).data;
   }
   return documentOf(page, read, plan, url, notes);
 }
@@ -552,7 +552,7 @@ async function searchRoute(body, signal) {
       for (;;) {
         const i = at++;
         if (i >= web.length || (signal && signal.aborted)) return;
-        try { web[i] = { ...(await readDocument(web[i].url, plan, signal, [])), ...web[i] }; } catch (e) {
+        try { web[i] = { ...(await readDocument(web[i].url, plan, signal, [], true)), ...web[i] }; } catch (e) {
           const d = describeError(e);
           web[i].metadata = { sourceURL: web[i].url, error: d.message, code: d.code };
         }
@@ -703,7 +703,7 @@ function startBatch(jobs, body) {
       for (;;) {
         const i = at++;
         if (i >= urls.length || job.stop.signal.aborted) return;
-        try { jobs.push(job, await readDocument(urls[i], plan, job.stop.signal, [])); } catch (e) {
+        try { jobs.push(job, await readDocument(urls[i], plan, job.stop.signal, [], true)); } catch (e) {
           const d = describeError(e);
           job.errors.push({ id: crypto.randomUUID(), timestamp: new Date().toISOString(), url: urls[i], code: d.code, error: d.message });
         }

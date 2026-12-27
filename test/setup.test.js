@@ -103,10 +103,11 @@ const WITHOUT_LIST = {
 describe('setup: where each program keeps its MCP servers', () => {
   const at = (home, platform, env = {}) => Object.fromEntries(programs({ home, platform, env }).map((p) => [p.id, p.file]));
 
-  it('knows seven programs, each with one file', () => {
+  it('knows fifteen programs, each with one file, and Visual Studio on Windows', () => {
     const list = programs({ home: path.join(scratch, 'nobody'), platform: 'linux', env: {} });
-    assert.deepEqual(list.map((p) => p.id), ['claude-desktop', 'claude-code', 'cursor', 'copilot', 'gemini', 'codex', 'devin']);
-    assert.deepEqual(list.map((p) => p.kind), ['json', 'command', 'json', 'json', 'json', 'toml', 'json']);
+    assert.deepEqual(list.map((p) => p.id), ['claude-desktop', 'claude-code', 'cursor', 'copilot', 'gemini', 'codex', 'devin', 'cline', 'kiro', 'junie', 'antigravity', 'warp', 'qwen', 'kimi', 'zed']);
+    assert.deepEqual(list.map((p) => p.kind), ['json', 'command', 'json', 'json', 'json', 'toml', 'json', ...Array(8).fill('json')]);
+    assert.deepEqual(programs({ home: path.join(scratch, 'nobody'), platform: 'win32', env: {} }).map((p) => p.id).slice(15), ['visual-studio']);
     for (const p of list) assert.ok(inside(path.join(scratch, 'nobody'), p.file), p.id);
     assert.equal(NAME, 'wecrawl');
   });
@@ -204,7 +205,7 @@ describe('setup: which programs', () => {
   it('finds nothing in an empty user folder, and creates nothing there', () => {
     const home = newHome();
     const report = run(home);
-    assert.deepEqual(report.results.map((r) => r.status), Array(7).fill('not_found'));
+    assert.deepEqual(report.results.map((r) => r.status), Array(15).fill('not_found'));
     assert.deepEqual(fs.readdirSync(home), []);
     assert.match(setupText(report), /No AI program was found in its usual place\. To write the file of one anyway, name it: wecrawl setup cursor/);
   });
@@ -213,7 +214,7 @@ describe('setup: which programs', () => {
     const home = newHome('.gemini', '.config/Claude');
     const report = run(home);
     assert.deepEqual(Object.fromEntries(report.results.map((r) => [r.id, r.status])),
-      { 'claude-desktop': 'added', 'claude-code': 'not_found', cursor: 'not_found', copilot: 'not_found', gemini: 'added', codex: 'not_found', devin: 'not_found' });
+      { 'claude-desktop': 'added', 'claude-code': 'not_found', cursor: 'not_found', copilot: 'not_found', gemini: 'added', codex: 'not_found', devin: 'not_found', cline: 'not_found', kiro: 'not_found', junie: 'not_found', antigravity: 'not_found', warp: 'not_found', qwen: 'not_found', kimi: 'not_found', zed: 'not_found' });
     assert.deepEqual(fs.readdirSync(home).sort(), ['.config', '.gemini']);
   });
 
@@ -235,7 +236,7 @@ describe('setup: which programs', () => {
   it('refuses a name it does not know, and says the names it knows', () => {
     const home = newHome('.cursor');
     assert.throws(() => run(home, { only: ['cursor', 'notepad'] }),
-      (e) => e.code === 'invalid_argument' && /"notepad" is not a program this command knows\. It knows: claude-desktop, claude-code, cursor, copilot, gemini, codex, devin\./.test(e.message));
+      (e) => e.code === 'invalid_argument' && /"notepad" is not a program this command knows\. It knows: claude-desktop, claude-code, cursor, copilot, gemini, codex, devin, cline, kiro, junie, antigravity, warp, qwen, kimi, zed(, visual-studio)?\./.test(e.message));
     assert.deepEqual(fs.readdirSync(path.join(home, '.cursor')), [], 'nothing is written when one name is wrong');
   });
 
@@ -504,7 +505,7 @@ describe('setup: a dry run writes nothing', () => {
     }
     const plan = run(home, { dryRun: true, force: true });
     assert.deepEqual(Object.fromEntries(plan.results.map((r) => [r.id, r.status])),
-      { 'claude-desktop': 'would_add', 'claude-code': 'by_hand', cursor: 'would_add', copilot: 'by_hand', gemini: 'would_replace', codex: 'would_add', devin: 'not_found' });
+      { 'claude-desktop': 'would_add', 'claude-code': 'by_hand', cursor: 'would_add', copilot: 'by_hand', gemini: 'would_replace', codex: 'would_add', devin: 'not_found', cline: 'not_found', kiro: 'not_found', junie: 'not_found', antigravity: 'not_found', warp: 'not_found', qwen: 'not_found', kimi: 'not_found', zed: 'not_found' });
     assert.equal(one(plan, 'claude-desktop').created, true);
     assert.equal(one(plan, 'cursor').created, false);
     assert.deepEqual(one(plan, 'codex').lines, TOML);
@@ -822,7 +823,8 @@ describe('setup: the command asks before it writes', () => {
 describe('setup: from the command line', () => {
   const home = newHome('.cursor', '.gemini', '.codex', '.copilot', '.claude', 'AppData/Roaming/Claude', '.config/Claude');
   // Everything a started program reads to find the user folder points at the folder of the test.
-  const env = { USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'AppData', 'Roaming'), COPILOT_HOME: '', XDG_CONFIG_HOME: path.join(home, '.config') };
+  const env = { USERPROFILE: home, HOME: home, APPDATA: path.join(home, 'AppData', 'Roaming'), COPILOT_HOME: '', XDG_CONFIG_HOME: path.join(home, '.config'),
+    LOCALAPPDATA: path.join(home, 'AppData', 'Local'), CLINE_MCP_SETTINGS_PATH: '', KIMI_CODE_HOME: '' };
   const CURSOR = FILES.tabs;
   const CODEX = 'model = "o3"\n\n[mcp_servers.files]\ncommand = "node"\n';
   const GEMINI = '{\n  // my notes\n  "theme": "dark"\n}\n';
@@ -839,7 +841,7 @@ describe('setup: from the command line', () => {
     const plan = await cli(['setup', '--dry-run', '--json'], { env });
     const report = JSON.parse(plan.out);
     const files = report.results.filter((r) => r.file).map((r) => r.file);
-    assert.equal(files.length, 6);
+    assert.equal(files.length, process.platform === 'win32' ? 15 : 14, 'every program but Claude Code, which keeps its own file');
     for (const file of files) assert.ok(inside(home, file), `${file} is outside the user folder of the test`);
     assert.ok(!files.some((file) => inside(path.join(os.homedir(), '.cursor'), file)));
     assert.deepEqual(snapshot(home), snap);
@@ -849,7 +851,7 @@ describe('setup: from the command line', () => {
   it('has its lines in the help', async () => {
     const help = (await cli(['--help'])).out;
     assert.ok(help.includes('  wecrawl setup [program...]          add WECRAWL to the AI programs on this computer (shows first, then asks)'));
-    for (const word of ['--dry-run', '--yes', '--remove', '--local', '--force', 'claude-desktop, claude-code, cursor,', 'copilot (VS Code), gemini, codex, devin']) assert.ok(help.includes(word), word);
+    for (const word of ['--dry-run', '--yes', '--remove', '--local', '--force', 'claude-desktop, claude-code, cursor,', 'copilot (VS Code), gemini, codex, devin, cline, kiro,', 'junie (JetBrains), antigravity, warp, qwen, kimi, zed, visual-studio']) assert.ok(help.includes(word), word);
   });
 
   it('shows its plan and writes nothing when it is not told --yes and has no terminal to ask in', async () => {

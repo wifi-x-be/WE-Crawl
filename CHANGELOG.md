@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.4.0 - 2026-12-27
+
+WE-CRAWL 2.4 reads what is said in videos, finds words spoken on television and radio, and can be put online for assistants that take an address.
+
+### Videos
+
+- **What is said, minute by minute.** The address of a video gives its title, author, date, description, chapters and its transcript, in paragraphs that open with their minute (a link to that moment where the site has such links). YouTube, Dailymotion, TED, TikTok and PeerTube sites; Vimeo gives its card only. YouTube needs a browser on the machine. Works with `--query`: only the passages that answer.
+- **Subtitles of an ordinary page**: a player that carries a `<track>` has its transcript added at the end of the page.
+- A video without subtitles says so. It is not listened to.
+- Results carry `video` (site, duration, language, chapters, and whether there is a transcript).
+
+### Search in what was said
+
+- New sources: `tv` and `radio` (the words spoken on air, from the Internet Archive, with their minute), `subtitles` (Wikimedia Commons), `peertube`, `youtube`. Two groups: `videos` and `said`. Free, no account, no key.
+
+### Social networks
+
+- Facebook pages and posts, and Telegram channels, are read through the window these networks offer to other sites. A warning says what that window leaves out.
+- Instagram, Threads and the others: a sign-in page is now reported as `login_wall`, and no longer as a page that was read.
+
+### Changed: robots.txt and a single page
+
+- One page asked for by its address is now read even when the general rules of `robots.txt` (`User-agent: *`) keep crawlers out, as a browser would. The receipt says `robots: "asked"`. Rules that name WECRAWL are followed, and everything that chooses or lists pages (crawl, map, batch, pages read after a search) follows `robots.txt` in full, as before.
+- `WECRAWL_ROBOTS=strict` brings back the behaviour of 2.3.
+
+### One click, and many more AIs
+
+- **Editor extension** (`we-crawl.vsix`): VS Code and the editors made from it. The six tools appear to the editor's AI, plus two commands to read a page and search the web. Nothing else to install. Tried in VS Code.
+- **One-click bundle** (`we-crawl.mcpb`) for Claude Desktop.
+- `wecrawl setup` knows nine more programs: Cline, Kiro, Junie (JetBrains), Antigravity, Warp, Qwen Code, Kimi Code, Zed and Visual Studio.
+
+### A server for assistants
+
+- `wecrawl serve` also answers MCP over HTTP on `/mcp`.
+- `wecrawl serve --public` starts a server open to everybody: MCP only, tools that only read, never a private address, no key, a limit on calls (`WECRAWL_PUBLIC_RATE`, `WECRAWL_PUBLIC_PARALLEL`).
+
 ## 2.3.0 - 2026-12-27
 
 ### A count of users and pages

@@ -12,6 +12,7 @@ import { freePort, refused, sandbox, startSite, withEnv } from './helpers.js';
 import { LATIN1_MARKDOWN, LATIN1_PAGE, statusPage } from './fixtures.js';
 
 sandbox();
+process.env.WECRAWL_ROBOTS = 'strict'; // the rules of robots.txt for every read; one page asked for by its address: test/asked.test.js
 const { VERSION, batchScrape, callTool, closeBrowsers, crawlSite, extract, mapSite, scrape } = await import('../src/index.js');
 const wnet = await import('../src/net.js');
 const guard = await import('../src/guard.js');

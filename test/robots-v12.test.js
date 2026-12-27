@@ -6,6 +6,7 @@ import tcp from 'node:net';
 import { refused, sandbox, startSite } from './helpers.js';
 
 sandbox();
+process.env.WECRAWL_ROBOTS = 'strict'; // the rules of robots.txt for every read; one page asked for by its address: test/asked.test.js
 const { scrape, batchScrape, crawlSite: crawl, callTool } = await import('../src/index.js');
 const callScrapeTool = async (url) => (await callTool('wecrawl_scrape', { url, render: 'never', max_age: 0 })).text;
 const { ROBOTS_TIMING } = await import('../src/net.js');

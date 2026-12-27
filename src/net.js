@@ -837,6 +837,8 @@ export function parseRobots(text, token = ROBOTS_TOKEN) {
     sitemaps,
     crawlDelay: delays.length ? Math.max(...delays) : null,
     ruleCount: rules.length,
+    /** True when the site wrote rules for WECRAWL by name, not only for every robot. */
+    named: own.length > 0,
     /** True when the page is open to WECRAWL under every spelling a server may give it. */
     allowed(pathAndQuery) {
       if ((pathAndQuery || '/') === '/robots.txt') return true;
@@ -926,7 +928,12 @@ export function getRobots(origin, opts = {}) {
  * no answer in time) then does not stop the reading: a person opening one page does not crawl, and the receipt
  * says "unreachable". Rules that the site does serve are obeyed all the same. A crawl, a map or a search
  * chooses its pages itself: for them the site stays closed until its robots.txt answers.
- * @returns {Promise<'allowed'|'no_rules'|'ignored'|'unreadable'|'unreachable'>} unreadable = robots.txt answered with a status that is not HTTP: no rules to follow;
+ * opts.direct === 'page': one single page, the one a person or their assistant pointed at. robots.txt speaks to crawlers,
+ * programs that choose their pages; opening one page on request is what a browser does. So the rules written for every
+ * robot ("*") do not stop it, and the receipt says "asked". Rules that name WECRAWL do: an owner who wrote our name is
+ * answered. WECRAWL_ROBOTS=strict applies all the rules to these pages too.
+ * @returns {Promise<'allowed'|'no_rules'|'asked'|'ignored'|'unreadable'|'unreachable'>} asked = the general rules close this page
+ *   to crawlers, and it was read because this one page was asked for; unreadable = robots.txt answered with a status that is not HTTP: no rules to follow;
  *   allowed = the site has rules for WECRAWL and they let it in;
  *   no_rules = the site has no robots.txt, or nothing in it that applies; ignored = WECRAWL_IGNORE_ROBOTS is set;
  *   unreachable = robots.txt did not answer, and the page was asked for directly (opts.direct)
@@ -941,7 +948,8 @@ export async function assertRobotsAllowed(url, opts = {}) {
     throw new WecrawlError('robots_unavailable',
       `${u.host} did not serve its robots.txt (${robots.reason}), so WECRAWL treats the site as closed to automated readers for now. Try again in a few minutes.`);
   }
+  if (opts.direct === 'page' && !robots.named && !config.strictRobots) return 'asked';
   throw new WecrawlError('robots_disallowed',
-    `${u.host} asks automated readers not to open this page (robots.txt). WECRAWL respects that by default; ` +
+    `${u.host} asks ${robots.named ? 'WECRAWL, by name,' : 'automated readers'} not to open this page (robots.txt). WECRAWL respects that by default; ` +
     'the person running it can set WECRAWL_IGNORE_ROBOTS=1 for pages they are entitled to read.');
 }
