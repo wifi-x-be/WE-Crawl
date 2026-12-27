@@ -6,6 +6,16 @@
 
 **A free web reader that runs on your machine. It turns any web page into clean Markdown for an AI agent, with a receipt.**
 
+<a href="https://github.com/wifi-x-be/WE-Crawl"><img src="assets/buttons/star.svg" alt="Star WE-Crawl on GitHub" height="40"></a>
+<a href="https://github.com/wifi-x-be"><img src="assets/buttons/follow.svg" alt="Follow WIFI-X on GitHub" height="40"></a>
+<a href="https://www.linkedin.com/company/wifi-x"><img src="assets/buttons/linkedin.svg" alt="WIFI-X on LinkedIn" height="40"></a>
+<a href="https://wifi-x.be"><img src="assets/buttons/site.svg" alt="wifi-x.be" height="40"></a>
+
+<a href="https://github.com/wifi-x-be/WE-Crawl/releases"><img src="https://img.shields.io/github/v/release/wifi-x-be/WE-Crawl?label=version&color=005FA3" alt="Version"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-005FA3" alt="AGPL-3.0"></a>
+<a href="package.json"><img src="https://img.shields.io/badge/Node-18.19%2B-005FA3" alt="Node 18.19+"></a>
+<a href="package.json"><img src="https://img.shields.io/badge/npm%20dependencies-0-005FA3" alt="0 npm dependencies"></a>
+
 ```bash
 npx -y github:wifi-x-be/WE-Crawl scrape https://en.wikipedia.org/wiki/Web_scraping --outline
 ```

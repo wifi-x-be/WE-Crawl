@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="116" height="40" viewBox="0 0 116 40" role="img" aria-label="wifi-x.be">
+<rect x=".5" y=".5" width="115" height="39" rx="8" fill="#EDF1F6" stroke="#C9D4E0"/>
+<g transform="translate(14 11) scale(.75)" fill="none" stroke="#0A2A43" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.400"/><path d="M3.600 12h16.800M12 3.600c2.400 2.400 3.500 5.200 3.500 8.400s-1.100 6-3.500 8.400c-2.400-2.400-3.500-5.200-3.500-8.400s1.100-6 3.500-8.400z"/></g>
+<text x="38" y="25" fill="#0A2A43" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" font-weight="600" textLength="64" lengthAdjust="spacingAndGlyphs">wifi-x.be</text>
+</svg>
