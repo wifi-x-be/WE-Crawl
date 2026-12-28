@@ -267,7 +267,7 @@ WE-CRAWL marche avec toute IA qui parle MCP, la prise commune des programmes d'I
 | **Automatisation** : n8n, Zapier, Dify | Par adresse, de la même façon |
 | **Ton propre code** : API d'OpenAI, Gemini, Mistral et Claude, LangChain, LlamaIndex, Langflow | MCP, ou l'[API HTTP](#api-http-locale), ou la [bibliothèque](#bibliothèque) |
 
-Ce tableau suit ce que chaque programme dit de lui-même. Nous avons essayé les extensions dans VS Code et dans Gemini CLI, sous Windows ; si un autre te pose problème, [dis-le-nous](https://github.com/wifi-x-be/WE-Crawl/issues).
+Ce tableau suit ce que chaque programme dit de lui-même. Nous avons essayé les extensions dans VS Code et dans Gemini CLI, et l'installation dans Cline, sous Windows ; si un autre te pose problème, [dis-le-nous](https://github.com/wifi-x-be/WE-Crawl/issues).
 
 ### L'entrée, pour tout programme MCP
 
