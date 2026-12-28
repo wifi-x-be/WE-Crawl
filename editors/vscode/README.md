@@ -28,6 +28,8 @@ Open the Command Palette and type **WE-Crawl**:
 
 What changed in each version: [changelog](https://github.com/wifi-x-be/WE-Crawl/blob/main/CHANGELOG.md).
 
+WE-Crawl is free and complete, and stays so. If it helps you, you can [leave a donation](https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8).
+
 [Source code, full documentation and help](https://github.com/wifi-x-be/WE-Crawl)
 
 by **WIFI·X**, made in Belgium. *we care, we manage*

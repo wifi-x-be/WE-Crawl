@@ -3,13 +3,13 @@
   "name": "io.github.wifi-x-be/we-crawl",
   "title": "WE-Crawl",
   "description": "Reads web pages, video transcripts and PDFs as clean Markdown, with a receipt. No account.",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "websiteUrl": "https://github.com/wifi-x-be/WE-Crawl",
   "repository": { "url": "https://github.com/wifi-x-be/WE-Crawl", "source": "github" },
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/wifi-x-be/WE-Crawl/releases/download/v2.4.0/we-crawl.mcpb",
+      "identifier": "https://github.com/wifi-x-be/WE-Crawl/releases/download/v2.4.1/we-crawl.mcpb",
       "fileSha256": "a27ac087ee4ee254730734f171bac3dd804ff00cc39f999a056ac55c822f915a",
       "transport": { "type": "stdio" }
     }

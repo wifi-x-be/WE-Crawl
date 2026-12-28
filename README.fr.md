@@ -7,6 +7,7 @@
 **Un lecteur du web gratuit, qui tourne sur ta machine. Il transforme n'importe quelle page web en Markdown propre pour un agent IA, avec un reçu.**
 
 <a href="https://github.com/wifi-x-be/WE-Crawl"><img src="assets/buttons/star-fr.svg" alt="Mettre une étoile à WE-Crawl" height="40"></a>
+<a href="https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8"><img src="assets/buttons/donate-fr.svg" alt="Faire un don à WE-Crawl avec PayPal" height="40"></a>
 <a href="https://github.com/wifi-x-be"><img src="assets/buttons/follow-fr.svg" alt="Suivre WIFI-X sur GitHub" height="40"></a>
 <a href="https://www.linkedin.com/company/wifi-x"><img src="assets/buttons/linkedin.svg" alt="WIFI-X sur LinkedIn" height="40"></a>
 <a href="https://wifi-x.be"><img src="assets/buttons/site.svg" alt="wifi-x.be" height="40"></a>
@@ -399,7 +400,7 @@ Le code tient dans un petit fichier : [`src/counter.js`](src/counter.js).
 
 ## Soutenir
 
-WE-CRAWL est gratuit, et il reste gratuit et complet, que quelqu'un donne ou non. S'il t'aide, tu pourras laisser un don pour soutenir les outils ouverts de WIFI·X. Il n'y a pas encore de lien ; quand il ouvrira, il sera ici.
+WE-CRAWL est gratuit, et il reste gratuit et complet, que quelqu'un donne ou non. S'il t'aide, tu peux [laisser un don avec PayPal](https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8) : le montant que tu veux, une fois ou chaque mois. La page est au nom de la personne qui fait WE-CRAWL, et ce que tu donnes paie le travail qui lui permet de lire plus de pages.
 
 Questions et bugs : [issues GitHub](https://github.com/wifi-x-be/WE-Crawl/issues). Failles de sécurité : voir [SECURITY.md](SECURITY.md). Vie privée : [PRIVACY.md](PRIVACY.md). Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md). Historique des versions : [CHANGELOG.md](CHANGELOG.md).
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.1 - 2026-12-28
+
+- **A way to give.** WE-CRAWL stays free and complete. Those who want to support it can [leave a donation with PayPal](https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8): from the page of the project on GitHub, the documentation, or the page of the extension in VS Code.
+- Nothing changes in how pages are read.
+
 ## 2.4.0 - 2026-12-27
 
 WE-CRAWL 2.4 reads what is said in videos, finds words spoken on television and radio, and can be put online for assistants that take an address.

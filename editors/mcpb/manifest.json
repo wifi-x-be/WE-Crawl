@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "we-crawl",
   "display_name": "WE-Crawl",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Your AI reads any web page, video transcript or PDF as clean Markdown, with a receipt. Free, no account.",
   "long_description": "WE-Crawl by WIFI-X gives your assistant six tools: read a page, read several, search the web, list a site, read a site, extract data. It runs on your machine, needs no account and no key, and gives a receipt with every page (address, date, fingerprint).",
   "author": { "name": "WIFI-X", "url": "https://github.com/wifi-x-be" },

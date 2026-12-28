@@ -1,6 +1,6 @@
 {
   "name": "wecrawl",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "The web, readable by your AI. Free, local web reader for AI agents: scrape, search, map, crawl and extract to clean Markdown. Zero dependencies, MCP server included. By WIFI-X.",
   "type": "module",
   "bin": {
@@ -58,6 +58,7 @@
     "type": "git",
     "url": "git+https://github.com/wifi-x-be/WE-Crawl.git"
   },
+  "funding": "https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8",
   "bugs": {
     "url": "https://github.com/wifi-x-be/WE-Crawl/issues"
   }
