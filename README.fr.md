@@ -70,25 +70,17 @@ Ton agent IA a accès aux mêmes fonctions sous forme d'outils, via MCP (voir [B
 
 **Il lit le web pour ton IA, gratuitement, sur ton ordinateur, et il prouve ce qu'il a lu.**
 
-- **Tout est gratuit.** Pas de crédits à compter, pas d'offre payante, pas de compte.
-- **Prêt en une minute.** Un clic dans VS Code ou Claude Desktop, ou une seule ligne. Il se sert du navigateur que tu as déjà.
-- **Chaque page arrive avec un reçu.** L'adresse, la date et l'empreinte du texte. Tu sais d'où vient chaque mot et, plus tard, si la page a changé.
-- **Il protège ton IA.** Un texte caché dans une page pour donner des ordres à une IA est mis de côté et signalé, sur chaque page, sans rien activer.
-- **Il lit ce qui se dit dans les vidéos.** Pose une question, tu reçois les mots qui y répondent, avec la minute.
-- **Il ne donne que l'utile.** Le sommaire d'abord, une seule section, ou les passages qui répondent. Ton IA a moins à lire.
+| | WE-CRAWL | [Firecrawl](https://github.com/firecrawl/firecrawl) | [Crawl4AI](https://github.com/unclecode/crawl4ai) |
+|:---|:---:|:---:|:---:|
+| Tout est gratuit, aucune offre payante | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| S'installe sur ton ordinateur en un clic | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| Met de côté les pièges cachés pour ton IA, sur chaque page | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| Un reçu avec chaque page : la date et l'empreinte du texte | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| Le sommaire d'abord, puis seulement la partie utile | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| Ce qui se dit dans une vidéo, avec la minute | <img src="assets/plus.svg" alt="+" width="20"> |  | <img src="assets/minus.svg" alt="−" width="20"> |
+| Respecte `robots.txt` par défaut en parcourant un site | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 
-À côté des deux lecteurs les plus connus pour les agents IA :
-
-| | **WE-CRAWL** | [Firecrawl](https://github.com/firecrawl/firecrawl) | [Crawl4AI](https://github.com/unclecode/crawl4ai) |
-|---|---|---|---|
-| **Prix** | **Gratuit, en entier** | Gratuit sur ta machine. Leur service en ligne : 1 000 crédits gratuits par mois, puis à partir de 16 $ par mois | Gratuit sur ta machine. Leur service en ligne : 1 000 crédits gratuits par mois, puis à partir de 10 $ par mois |
-| **Pour l'avoir sur ta machine** | **Un clic, ou une ligne** | Rust et un compilateur C, ou un serveur Docker | Python et un navigateur à installer, ou Docker |
-| **Recherche web depuis ta machine** | **Oui, sans clé** | Passe par leur service en ligne | Passe par leur service en ligne |
-| **Ordres cachés pour une IA** | **Mis de côté sur chaque page, compris** | Option payante de leur API, et la page est refusée | Pas trouvé dans leur documentation |
-| **Ce qui se dit dans une vidéo** | **YouTube, Dailymotion, TED, TikTok, PeerTube, avec la minute. Recherche dans la télé et la radio** | Transcriptions YouTube, fichiers audio et vidéo | Pas trouvé dans leur documentation |
-| **`robots.txt` en parcourant un site** | **Respecté par défaut** | Respecté par défaut | Désactivé par défaut |
-
-<sub>Leurs colonnes viennent de leur propre documentation, lue le 28 décembre 2026. Ce tableau montre ce pour quoi nous avons construit WE-CRAWL ; ce n'est pas la liste complète de ce que fait chaque outil. Quelque chose à corriger ? [Dis-le-nous](https://github.com/wifi-x-be/WE-Crawl/issues). Firecrawl et Crawl4AI appartiennent à leurs propriétaires, sans lien avec WIFI·X.</sub>
+<sub>Vérifié dans leur code public et leur documentation le 28 décembre 2026. Une case vide veut dire que nous n'affirmons rien. [Quelque chose à corriger ?](https://github.com/wifi-x-be/WE-Crawl/issues) Firecrawl et Crawl4AI appartiennent à leurs propriétaires, sans lien avec WIFI·X.</sub>
 
 ---
 

@@ -70,25 +70,17 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 
 **It reads the web for your AI, for free, on your own computer, and it proves what it read.**
 
-- **Everything is free.** No credits to count, no paid plan, no account.
-- **Ready in a minute.** One click in VS Code or Claude Desktop, or one line. It uses the browser you already have.
-- **Every page comes with a receipt.** The address, the date, and a fingerprint of the text. You know where each word came from, and later whether the page has changed.
-- **It protects your AI.** Text hidden in a page to give orders to an AI is set aside and reported, on every page, with nothing to switch on.
-- **It reads what is said in videos.** Ask a question, and get the words that answer it with the minute.
-- **It gives only what is useful.** The outline first, one section, or the passages that answer. Your AI has less to read.
+| | WE-CRAWL | [Firecrawl](https://github.com/firecrawl/firecrawl) | [Crawl4AI](https://github.com/unclecode/crawl4ai) |
+|:---|:---:|:---:|:---:|
+| Everything free, no paid plan | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| Installs on your computer in one click | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| Sets aside traps hidden for your AI, on every page | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| A receipt with every page: date and fingerprint of the text | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| The outline first, then only the section you need | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
+| What is said in a video, with the minute | <img src="assets/plus.svg" alt="+" width="20"> |  | <img src="assets/minus.svg" alt="−" width="20"> |
+| Follows `robots.txt` by default when crawling | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 
-Next to the two best-known readers for AI agents:
-
-| | **WE-CRAWL** | [Firecrawl](https://github.com/firecrawl/firecrawl) | [Crawl4AI](https://github.com/unclecode/crawl4ai) |
-|---|---|---|---|
-| **Price** | **Free, all of it** | Free on your own machine. Their cloud: 1,000 free credits a month, then from $16 a month | Free on your own machine. Their cloud: 1,000 free credits a month, then from $10 a month |
-| **To run it on your machine** | **One click, or one line** | Rust and a C compiler, or a Docker server | Python and a browser to install, or Docker |
-| **Web search from your machine** | **Yes, no key** | Goes through their cloud | Goes through their cloud |
-| **Hidden orders to an AI** | **Set aside on every page, included** | Paid option of their API, and the page is refused | Not found in their documentation |
-| **What is said in a video** | **YouTube, Dailymotion, TED, TikTok, PeerTube, with the minute. Television and radio search** | YouTube transcripts, audio and video files | Not found in their documentation |
-| **`robots.txt` when crawling a site** | **Followed by default** | Followed by default | Off by default |
-
-<sub>Their columns come from their own documentation, read on 28 December 2026. This table shows what we built WE-CRAWL for; it is not a full list of what each tool does. Something to correct? [Tell us](https://github.com/wifi-x-be/WE-Crawl/issues). Firecrawl and Crawl4AI belong to their owners, who have no link with WIFI·X.</sub>
+<sub>Checked in their public code and documentation on 28 December 2026. An empty box means we claim nothing. [Something to correct?](https://github.com/wifi-x-be/WE-Crawl/issues) Firecrawl and Crawl4AI belong to their owners, who have no link with WIFI·X.</sub>
 
 ---
 
