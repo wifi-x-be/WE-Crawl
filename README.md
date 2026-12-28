@@ -66,25 +66,29 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 
 ---
 
-## How it compares
+## Why choose WE-CRAWL
 
-Two well-known readers for AI agents, next to this one. We took their side from their own documentation, read on 28 December 2026.
+**It reads the web for your AI, for free, on your own computer, and it proves what it read.**
+
+- **Everything is free.** No credits to count, no paid plan, no account.
+- **Ready in a minute.** One click in VS Code or Claude Desktop, or one line. It uses the browser you already have.
+- **Every page comes with a receipt.** The address, the date, and a fingerprint of the text. You know where each word came from, and later whether the page has changed.
+- **It protects your AI.** Text hidden in a page to give orders to an AI is set aside and reported, on every page, with nothing to switch on.
+- **It reads what is said in videos.** Ask a question, and get the words that answer it with the minute.
+- **It gives only what is useful.** The outline first, one section, or the passages that answer. Your AI has less to read.
+
+Next to the two best-known readers for AI agents:
 
 | | **WE-CRAWL** | [Firecrawl](https://github.com/firecrawl/firecrawl) | [Crawl4AI](https://github.com/unclecode/crawl4ai) |
 |---|---|---|---|
-| **Price** | Free, nothing to buy | Cloud: 1,000 credits a month free, then from $16 a month. The version you run yourself is free | Cloud: 1,000 credits a month free, then from $10 a month. The version you run yourself is free |
-| **To run it on your machine** | One click in VS Code or Claude Desktop, or one `npx` line | Build it with Rust and a C compiler, or run a server with Docker | Python, then a browser it installs, or Docker |
-| **Web search** | From your machine, no key | Through their cloud | Through their cloud |
-| **Text hidden to trick an AI** | Checked on every page, set aside, reported. You keep the page | Optional paid check, on the scrape API. The request fails when it finds something | We found nothing about it |
-| **What is said in a video** | Subtitles with the minute, and search in television and radio | YouTube transcripts, and the audio or video file | We found nothing about it |
-| **A page that refuses robots** | You open it yourself, or you get a dated public copy. No disguise | Fetched through their cloud | Stealth browser, or your own proxies |
-| **`robots.txt` when crawling a site** | Followed by default | Followed by default | Off by default |
-| **Documents** | PDF, Word, Excel, PowerPoint, OpenDocument | The same, plus scanned PDF, EPUB and old Office files | PDF |
-| **Licence** | AGPL-3.0 | AGPL-3.0, MIT for the SDKs | Apache-2.0 |
+| **Price** | **Free, all of it** | Free on your own machine. Their cloud: 1,000 free credits a month, then from $16 a month | Free on your own machine. Their cloud: 1,000 free credits a month, then from $10 a month |
+| **To run it on your machine** | **One click, or one line** | Rust and a C compiler, or a Docker server | Python and a browser to install, or Docker |
+| **Web search from your machine** | **Yes, no key** | Goes through their cloud | Goes through their cloud |
+| **Hidden orders to an AI** | **Set aside on every page, included** | Paid option of their API, and the page is refused | Not found in their documentation |
+| **What is said in a video** | **YouTube, Dailymotion, TED, TikTok, PeerTube, with the minute. Television and radio search** | YouTube transcripts, audio and video files | Not found in their documentation |
+| **`robots.txt` when crawling a site** | **Followed by default** | Followed by default | Off by default |
 
-**When another one suits you better.** Firecrawl opens more of the sites that block robots, reads scanned documents and handles very large volumes for you. Crawl4AI fits Python projects and has a more permissive licence. Take WE-CRAWL when you want something free that works on your own machine in a minute, with no account, and that shows where every text came from.
-
-Something out of date or unfair here? [Tell us](https://github.com/wifi-x-be/WE-Crawl/issues), we will correct it. Firecrawl and Crawl4AI are names of their owners, who have no link with WIFI·X.
+<sub>Their columns come from their own documentation, read on 28 December 2026. This table shows what we built WE-CRAWL for; it is not a full list of what each tool does. Something to correct? [Tell us](https://github.com/wifi-x-be/WE-Crawl/issues). Firecrawl and Crawl4AI belong to their owners, who have no link with WIFI·X.</sub>
 
 ---
 
