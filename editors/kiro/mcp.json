@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "we-crawl": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "https://github.com/wifi-x-be/WE-Crawl/archive/refs/tags/v2.4.0.tar.gz",
+        "mcp"
+      ]
+    }
+  }
+}

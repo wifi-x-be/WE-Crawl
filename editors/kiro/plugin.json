@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "we-crawl",
+  "version": "2.4.0",
+  "description": "Reads web pages, video transcripts and PDFs as clean Markdown, with a receipt for each page. Runs on your computer. Free, no account.",
+  "author": {
+    "name": "WIFI-X"
+  },
+  "homepage": "https://github.com/wifi-x-be/WE-Crawl",
+  "repository": "https://github.com/wifi-x-be/WE-Crawl",
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "web page",
+    "website",
+    "scrape",
+    "crawl",
+    "web search",
+    "markdown",
+    "pdf",
+    "transcript",
+    "url"
+  ]
+}

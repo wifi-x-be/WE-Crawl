@@ -260,6 +260,8 @@ WE-CRAWL marche avec toute IA qui parle MCP, la prise commune des programmes d'I
 | **VS Code** (Copilot) | Cherche **WE-Crawl** dans le panneau Extensions et clique sur Installer ([dans le magasin](https://marketplace.visualstudio.com/items?itemName=wifi-x.we-crawl)). Les mises à jour arrivent toutes seules |
 | **Éditeurs dérivés de VS Code** : Cursor, Windsurf, VSCodium, Kiro, Antigravity | Télécharge [we-crawl.vsix](https://github.com/wifi-x-be/WE-Crawl/releases/latest/download/we-crawl.vsix), puis panneau Extensions, menu `…`, *Installer à partir d'un VSIX* ; ou `wecrawl setup` pour Cursor, Kiro et Antigravity |
 | **Gemini CLI** | `gemini extensions install https://github.com/wifi-x-be/WE-Crawl` |
+| **Claude Code** | Tape `/plugin marketplace add wifi-x-be/WE-Crawl`, puis `/plugin install we-crawl@wifi-x` |
+| **Kiro**, en « power » | Panneau Powers, *Add Custom Power*, *Import power from GitHub*, avec l'adresse `https://github.com/wifi-x-be/WE-Crawl/tree/main/editors/kiro` |
 | **Autres éditeurs** : Visual Studio, Zed, JetBrains (Junie) | `wecrawl setup` |
 | **Dans le terminal** : Claude Code, Codex, Copilot CLI, Qwen Code, Kimi Code, Cline, Devin, Warp | `wecrawl setup` |
 | **Autres programmes sur ton ordinateur** : LM Studio, Goose, Jan, AnythingLLM, LibreChat, OpenCode, Roo Code, Mistral Vibe | L'entrée ci-dessous, dans leurs réglages MCP (certains l'écrivent à leur façon) |
@@ -267,7 +269,7 @@ WE-CRAWL marche avec toute IA qui parle MCP, la prise commune des programmes d'I
 | **Automatisation** : n8n, Zapier, Dify | Par adresse, de la même façon |
 | **Ton propre code** : API d'OpenAI, Gemini, Mistral et Claude, LangChain, LlamaIndex, Langflow | MCP, ou l'[API HTTP](#api-http-locale), ou la [bibliothèque](#bibliothèque) |
 
-Ce tableau suit ce que chaque programme dit de lui-même. Nous avons essayé les extensions dans VS Code et dans Gemini CLI, et l'installation dans Cline, sous Windows ; si un autre te pose problème, [dis-le-nous](https://github.com/wifi-x-be/WE-Crawl/issues).
+Ce tableau suit ce que chaque programme dit de lui-même. Nous avons essayé les extensions dans VS Code et dans Gemini CLI, le plugin dans Claude Code et l'installation dans Cline, sous Windows ; si un autre te pose problème, [dis-le-nous](https://github.com/wifi-x-be/WE-Crawl/issues).
 
 ### L'entrée, pour tout programme MCP
 

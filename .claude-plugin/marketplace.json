@@ -1,0 +1,14 @@
+{
+  "name": "wifi-x",
+  "owner": {
+    "name": "WIFI-X"
+  },
+  "description": "The tools of WIFI-X for AI agents.",
+  "plugins": [
+    {
+      "name": "we-crawl",
+      "source": "./",
+      "description": "Reads web pages, video transcripts and PDFs as clean Markdown, with a receipt for each page. Runs on your computer. Free, no account."
+    }
+  ]
+}
