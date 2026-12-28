@@ -66,6 +66,28 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 
 ---
 
+## How it compares
+
+Two well-known readers for AI agents, next to this one. We took their side from their own documentation, read on 28 December 2026.
+
+| | **WE-CRAWL** | [Firecrawl](https://github.com/firecrawl/firecrawl) | [Crawl4AI](https://github.com/unclecode/crawl4ai) |
+|---|---|---|---|
+| **Price** | Free, nothing to buy | Cloud: 1,000 credits a month free, then from $16 a month. The version you run yourself is free | Cloud: 1,000 credits a month free, then from $10 a month. The version you run yourself is free |
+| **To run it on your machine** | One click in VS Code or Claude Desktop, or one `npx` line | Build it with Rust and a C compiler, or run a server with Docker | Python, then a browser it installs, or Docker |
+| **Web search** | From your machine, no key | Through their cloud | Through their cloud |
+| **Text hidden to trick an AI** | Checked on every page, set aside, reported. You keep the page | Optional paid check, on the scrape API. The request fails when it finds something | We found nothing about it |
+| **What is said in a video** | Subtitles with the minute, and search in television and radio | YouTube transcripts, and the audio or video file | We found nothing about it |
+| **A page that refuses robots** | You open it yourself, or you get a dated public copy. No disguise | Fetched through their cloud | Stealth browser, or your own proxies |
+| **`robots.txt` when crawling a site** | Followed by default | Followed by default | Off by default |
+| **Documents** | PDF, Word, Excel, PowerPoint, OpenDocument | The same, plus scanned PDF, EPUB and old Office files | PDF |
+| **Licence** | AGPL-3.0 | AGPL-3.0, MIT for the SDKs | Apache-2.0 |
+
+**When another one suits you better.** Firecrawl opens more of the sites that block robots, reads scanned documents and handles very large volumes for you. Crawl4AI fits Python projects and has a more permissive licence. Take WE-CRAWL when you want something free that works on your own machine in a minute, with no account, and that shows where every text came from.
+
+Something out of date or unfair here? [Tell us](https://github.com/wifi-x-be/WE-Crawl/issues), we will correct it. Firecrawl and Crawl4AI are names of their owners, who have no link with WIFI·X.
+
+---
+
 ## Install
 
 Needs Node 18.19 or newer, and git (npm uses it to fetch the package from GitHub). Nothing to sign up for.

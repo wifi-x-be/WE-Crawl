@@ -66,6 +66,28 @@ Ton agent IA a accès aux mêmes fonctions sous forme d'outils, via MCP (voir [B
 
 ---
 
+## Face aux autres
+
+Deux lecteurs connus pour les agents IA, à côté du nôtre. Leur colonne vient de leur propre documentation, lue le 28 décembre 2026.
+
+| | **WE-CRAWL** | [Firecrawl](https://github.com/firecrawl/firecrawl) | [Crawl4AI](https://github.com/unclecode/crawl4ai) |
+|---|---|---|---|
+| **Prix** | Gratuit, rien à acheter | En ligne : 1 000 crédits par mois gratuits, puis à partir de 16 $ par mois. La version à installer chez soi est gratuite | En ligne : 1 000 crédits par mois gratuits, puis à partir de 10 $ par mois. La version à installer chez soi est gratuite |
+| **Pour l'avoir sur ta machine** | Un clic dans VS Code ou Claude Desktop, ou une ligne `npx` | Le compiler avec Rust et un compilateur C, ou un serveur avec Docker | Python, puis un navigateur qu'il installe, ou Docker |
+| **Recherche sur le web** | Depuis ta machine, sans clé | Par leur service en ligne | Par leur service en ligne |
+| **Texte caché pour piéger une IA** | Vérifié sur chaque page, mis de côté, signalé. Tu gardes la page | Contrôle payant, en option, sur leur API de lecture. La demande échoue s'il trouve quelque chose | Nous n'avons rien trouvé à ce sujet |
+| **Ce qui se dit dans une vidéo** | Les sous-titres avec la minute, et la recherche dans la télé et la radio | Les transcriptions YouTube, et le fichier audio ou vidéo | Nous n'avons rien trouvé à ce sujet |
+| **Une page qui refuse les robots** | Tu l'ouvres toi-même, ou tu reçois une copie publique datée. Aucun déguisement | Lue par leur service en ligne | Navigateur furtif, ou tes propres proxys |
+| **`robots.txt` en parcourant un site** | Respecté par défaut | Respecté par défaut | Désactivé par défaut |
+| **Documents** | PDF, Word, Excel, PowerPoint, OpenDocument | Les mêmes, plus les PDF scannés, l'EPUB et les anciens fichiers Office | PDF |
+| **Licence** | AGPL-3.0 | AGPL-3.0, MIT pour les SDK | Apache-2.0 |
+
+**Quand un autre te convient mieux.** Firecrawl ouvre davantage de sites qui bloquent les robots, lit les documents scannés et gère de très gros volumes à ta place. Crawl4AI convient aux projets Python et sa licence est plus permissive. Prends WE-CRAWL si tu veux un outil gratuit, prêt en une minute sur ta machine, sans compte, et qui montre d'où vient chaque texte.
+
+Quelque chose de dépassé ou d'injuste ici ? [Dis-le-nous](https://github.com/wifi-x-be/WE-Crawl/issues), nous corrigerons. Firecrawl et Crawl4AI sont des noms qui appartiennent à leurs propriétaires, sans lien avec WIFI·X.
+
+---
+
 ## Installation
 
 Il faut Node 18.19 ou plus récent, et git (npm s'en sert pour récupérer le paquet sur GitHub). Rien à créer ni à s'inscrire.
