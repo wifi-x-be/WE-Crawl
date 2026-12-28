@@ -9,7 +9,7 @@ import { normalizeTree } from './normalize.js';
 import { carriedText } from './records.js';
 import { metadataOf, linksOf, imagesOf, baseOf } from './extract.js';
 import { extractMain } from './candidates.js';
-import { httpGet, normalizeUrl, assertPublicHost, assertHostAllowed, assertRobotsAllowed, decodeBody, wasCut } from './net.js';
+import { httpGet, normalizeUrl, assertPublicHost, assertHostAllowed, assertNotOnion, assertRobotsAllowed, decodeBody, isOnion, wasCut } from './net.js';
 import { renderPage, findBrowser } from './browser.js';
 import { cacheGet, cacheSet } from './cache.js';
 import { pdfToText } from './pdf.js';
@@ -355,11 +355,25 @@ async function placePage(u, o) {
   } catch { return null; }
 }
 
+/** The slowest a .onion site may be, in ms: its answer goes through six computers. */
+const ONION_WAIT = 90000;
+const ONION_NOTE = 'Read through Tor, as text only: pictures, scripts and pages of other sites were not fetched, and nothing was kept in the cache.';
+/**
+ * How a .onion address is read: one plain request, no browser, and nobody else is told about it (no archive, no other
+ * door, no copy kept in the cache). Any other address keeps its options.
+ */
+function forOnion(url, o) {
+  if (o.onion || !isOnion(normalizeUrl(url).hostname)) return o;
+  if (o.render === 'always' || o.actions.length || o.waitFor !== null || o.useProfile || o.formats.includes('screenshot') || o.formats.includes('network')) assertNotOnion(normalizeUrl(url).hostname);
+  return { ...o, onion: true, render: 'never', fallback: 'none', withMe: false, timeout: o.timeout === config.timeout ? Math.max(ONION_WAIT, o.timeout) : o.timeout };
+}
+
 /**
  * Fetch a page (cache, robots.txt, address guard, static then browser) without formatting it.
  * @returns {Promise<object>} { url, requested, status, kind, body, rendered, cached, warnings, ... }
  */
-export async function fetchPage(input, o) {
+export async function fetchPage(input, options) {
+  const o = forOnion(input, options);
   const u = withoutShareButton(normalizeUrl(input));
   assertHostAllowed(u.hostname); // first: a site off the list is not even looked up, and never served from the cache
   await assertPublicHost(u.hostname);
@@ -372,7 +386,7 @@ export async function fetchPage(input, o) {
     mode = 'always';
   }
   const key = pageCacheKey(u, mode, o);
-  const cacheable = !o.useProfile;
+  const cacheable = !o.useProfile && !o.onion;
   if (cacheable && !wantShot) {
     const hit = await cacheGet(key, o.maxAge * 1000);
     if (hit) {
@@ -435,7 +449,8 @@ export async function fetchPage(input, o) {
   }
   if (page.status >= 400) throw httpError(page.status, page.url, page.rendered);
   // A player with subtitles in the page: what is said in the video belongs to what the page says.
-  if (page.kind === 'html' && /<track\b/i.test(page.body)) page.said = await tracksOf(page.body, page.url, o);
+  if (o.onion) page.warnings.push(ONION_NOTE);
+  else if (page.kind === 'html' && /<track\b/i.test(page.body)) page.said = await tracksOf(page.body, page.url, o);
   page.fetch = { at: Date.now(), ...page.fetch, robots };
   // Kept without the word about robots.txt: a later read checks robots.txt again and says what it finds then.
   if (cacheable && !page.warnings.length) {
@@ -997,6 +1012,7 @@ export function personCanHelp(error, result) {
 export async function pageFromPerson(url, o, error) {
   const u = normalizeUrl(url);
   assertHostAllowed(u.hostname);
+  assertNotOnion(u.hostname);
   await assertPublicHost(u.hostname);
   const htmlOf = (c) => `<!doctype html><html><head><base href="${c.url.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></head><body>${c.html}</body></html>`;
   const accept = (c) => {
@@ -1023,7 +1039,8 @@ export async function readOne(url, o) {
   return result;
 }
 
-async function readIt(url, o) {
+async function readIt(url, options) {
+  const o = forOnion(url, options);
   let result = null;
   let error = null;
   try {

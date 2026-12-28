@@ -218,6 +218,7 @@ async function doctor() {
     line(true, 'Cache folder', config.cacheDir);
   } catch { line(false, 'Cache folder', `${config.cacheDir} is not writable (pages will simply not be cached)`); }
   try { const proxy = proxyInUse(); if (proxy) line(true, 'Proxy', `${proxy} (WECRAWL_PROXY or HTTPS_PROXY)`); } catch (e) { bad++; line(false, 'Proxy', describeError(e).message); }
+  if (config.tor) line(true, 'Tor', `.onion pages are read one at a time through ${/^(1|true|yes|on)$/i.test(config.tor) ? 'the Tor program of this computer' : config.tor} (WECRAWL_TOR)`);
   line(true, 'Count of users and pages', counting() ? 'on: two totals, no address, no identity (WECRAWL_COUNT=off stops it)' : 'off');
   if (config.allowedHosts.length) line(true, 'Allowed sites', `only ${config.allowedHosts.join(', ')} (WECRAWL_ALLOWED_HOSTS); web search works only with a search engine on that list, or through your own SearXNG instance`);
   const step = async (label, fn) => {

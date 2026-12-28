@@ -5,7 +5,7 @@
 import zlib from 'node:zlib';
 import { parseHTML, decodeEntities } from './html.js';
 import { linksOf, baseOf } from './extract.js';
-import { httpGet, normalizeUrl, assertPublicHost, assertRobotsAllowed, getRobots, decodeBody } from './net.js';
+import { httpGet, normalizeUrl, assertNotOnion, assertPublicHost, assertRobotsAllowed, getRobots, decodeBody } from './net.js';
 import { fetchPage, readOne, scrapeOptions } from './scrape.js';
 import { WecrawlError, describeError } from './errors.js';
 import { config } from './config.js';
@@ -159,6 +159,7 @@ export async function mapSite(input, options = {}) {
   if (!['include', 'only', 'skip'].includes(sitemap)) throw new WecrawlError('invalid_argument', 'sitemap must be "include", "only" or "skip".');
   const words = fold(options.search || '').split(/\s+/).filter(Boolean);
   const start = normalizeUrl(input);
+  assertNotOnion(start.hostname);
   await assertPublicHost(start.hostname);
   const inScope = scopeTest(start, (options.include_subdomains ?? options.includeSubdomains) ? 'domain' : 'site');
   const found = new Map(); // page (pageKey) -> { link, source } of its first spelling
@@ -243,6 +244,7 @@ export async function crawlSite(input, options = {}, hooks = {}) {
   if (so.formats.includes('screenshot')) throw new WecrawlError('invalid_argument', 'Screenshots are not available in a crawl; use scrape on the pages you need.');
 
   const start = normalizeUrl(input);
+  assertNotOnion(start.hostname);
   await assertPublicHost(start.hostname);
   await assertRobotsAllowed(start);
   const inScope = scopeTest(start, scope);

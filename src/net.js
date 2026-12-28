@@ -34,7 +34,11 @@ export function normalizeUrl(input) {
   if (scheme && OTHER_SCHEMES.has(scheme[1].toLowerCase())) {
     throw new WecrawlError('invalid_url', `Only http and https URLs are supported (got "${scheme[1].toLowerCase()}:").`);
   }
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = 'https://' + s.replace(/^\/\//, '');
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    s = s.replace(/^\/\//, '');
+    // Tor already encrypts the way to a .onion site, and few of them answer in https.
+    s = (/^[^/?#]*\.onion\.?(?::\d+)?(?:[/?#]|$)/i.test(s) ? 'http://' : 'https://') + s;
+  }
   let u;
   try { u = new URL(s); } catch { throw new WecrawlError('invalid_url', `Not a valid URL: ${String(input).slice(0, 200)}`); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {
@@ -145,6 +149,8 @@ export async function resolveHost(hostname, opts = {}) {
   const host = bare(hostname);
   const open = config.allowPrivate || !!opts.trusted;
   if (!host) throw blockedError(hostname);
+  // A .onion name is never given to the resolver, which would tell the network what is being read (RFC 7686).
+  if (isOnion(host)) throw onionElsewhere();
   if (net.isIP(host)) {
     if (!open && isPrivateAddress(host)) throw blockedError(hostname);
     return [{ address: host, family: net.isIPv6(host) ? 6 : 4 }];
@@ -173,6 +179,7 @@ export async function resolveHost(hostname, opts = {}) {
  * Behind a company proxy, a name this machine cannot resolve itself is left to the proxy.
  */
 export async function assertPublicHost(hostname) {
+  if (isOnion(hostname)) { torPorts(); return; }
   if (config.allowPrivate) return;
   try {
     await resolveHost(hostname);
@@ -337,6 +344,106 @@ export async function routeFor(url, opts = {}) {
   if (proxy && addresses && addresses.some((a) => isPrivateAddress(a.address))) return { proxy: null, addresses };
   return { proxy, addresses };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Tor (WECRAWL_TOR): a .onion address, read through the Tor program of this computer
+// ---------------------------------------------------------------------------------------------
+
+/** Is this the name of a site inside the Tor network? */
+export const isOnion = (hostname) => /(^|\.)onion$/i.test(bare(hostname));
+
+const onionElsewhere = () => new WecrawlError('onion_not_supported',
+  'A .onion address is read one page at a time, as text: no browser, no screenshot, no crawl, no map.');
+/** Throw when an address is a .onion one, for what only works on the open web. */
+export function assertNotOnion(hostname) { if (isOnion(hostname)) throw onionElsewhere(); }
+
+const TOR_PORTS = [9050, 9150]; // the Tor program, then Tor Browser
+
+/** Where Tor listens, as set by WECRAWL_TOR. Throws when reading .onion addresses is off, which is the default. */
+function torPorts() {
+  const v = config.tor;
+  if (!v) {
+    throw new WecrawlError('tor_off', 'This address is on the Tor network (.onion). WECRAWL can read it once Tor Browser is open on this computer ' +
+      'and the person running WECRAWL sets WECRAWL_TOR=on. Only they can decide that.');
+  }
+  if (/^(1|true|yes|on)$/i.test(v)) return TOR_PORTS.map((port) => ({ host: '127.0.0.1', port }));
+  const m = /^(?:socks5h?:\/\/)?(\[[^\]]+\]|[^:/\s@]+):(\d{1,5})\/?$/i.exec(v);
+  if (!m || Number(m[2]) > 65535 || !Number(m[2])) throw new WecrawlError('invalid_argument', 'WECRAWL_TOR must be "on", "off", or the place Tor listens, such as "127.0.0.1:9050".');
+  return [{ host: bare(m[1]), port: Number(m[2]) }];
+}
+
+const TOR_SAYS = {
+  0x02: 'Tor refused the request', 0x05: 'the site refused the connection', 0x06: 'the site did not answer in time',
+  0xf0: 'no site answers to this name: it is closed, or the address is wrong', 0xf1: 'the description of this site cannot be read',
+  0xf2: 'the site could not be reached', 0xf3: 'the site could not be reached', 0xf4: 'this site asks visitors for a key',
+  0xf5: 'the key given to this site is wrong', 0xf6: 'this is not a valid .onion address', 0xf7: 'the site did not answer in time',
+};
+
+/** Ask Tor for a connection to a .onion name (SOCKS5, the name goes to Tor as it is). Resolves with the socket. */
+function dialTor(at, host, port) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: at.host, port: at.port });
+    let step = 0;
+    let got = Buffer.alloc(0);
+    const fail = (e) => { socket.destroy(); reject(e); };
+    const bad = (why, code = 'fetch_failed') => fail(new WecrawlError(code, `${host}: ${why}.`));
+    const onClose = () => bad('Tor closed the connection');
+    const onError = (e) => fail(step ? new WecrawlError('fetch_failed', `${host}: the connection to Tor was lost (${e.code || e.message}).`) : Object.assign(e, { noTor: true }));
+    const onData = (chunk) => {
+      got = Buffer.concat([got, chunk]);
+      if (step === 1) {
+        if (got.length < 2) return;
+        if (got[0] !== 5 || got[1] !== 0) { bad(`what listens on ${at.host}:${at.port} is not Tor`, 'tor_unreachable'); return; }
+        got = got.subarray(2);
+        step = 2;
+        const name = Buffer.from(host, 'latin1');
+        socket.write(Buffer.concat([Buffer.from([5, 1, 0, 3, name.length]), name, Buffer.from([port >> 8, port & 255])]));
+      }
+      if (step === 2) {
+        if (got.length < 2) return;
+        if (got[1] !== 0) { bad(TOR_SAYS[got[1]] || 'the site could not be reached through Tor: it may be closed for now'); return; }
+        if (got.length < 5) return;
+        const size = 6 + (got[3] === 1 ? 4 : got[3] === 4 ? 16 : got[4] + 1);
+        if (got.length < size) return;
+        socket.removeListener('data', onData);
+        socket.removeListener('close', onClose);
+        socket.removeListener('error', onError);
+        socket.pause();
+        if (got.length > size) socket.unshift(got.subarray(size));
+        resolve(socket);
+      }
+    };
+    socket.on('data', onData);
+    socket.once('close', onClose);
+    socket.once('error', onError);
+    socket.once('connect', () => { step = 1; socket.write(Buffer.from([5, 1, 0])); });
+  });
+}
+
+async function openTor(host, port) {
+  const places = torPorts();
+  for (const at of places) {
+    try { return await dialTor(at, host, port); } catch (e) { if (!e.noTor) throw e; }
+  }
+  throw new WecrawlError('tor_unreachable', `Tor does not answer on this computer (${places.map((p) => `${p.host}:${p.port}`).join(', ')}). Open Tor Browser, leave it open, and try again.`);
+}
+
+const TOR_AGENT = { keepAlive: false, maxSockets: 4 };
+class TorAgent extends http.Agent {
+  createConnection(options, callback) {
+    openTor(bare(options.host || options.hostname), Number(options.port) || 80).then((socket) => {
+      callback(null, socket);
+      setImmediate(() => socket.resume()); // held back until the request listens
+    }, (e) => callback(e));
+  }
+}
+class TorTlsAgent extends https.Agent {
+  createConnection(options, callback) {
+    const host = bare(options.host || options.hostname);
+    openTor(host, Number(options.port) || 443).then((socket) => callback(null, tls.connect({ socket, host, servername: host, rejectUnauthorized: options.rejectUnauthorized !== false })), (e) => callback(e));
+  }
+}
+const torAgents = { 'http:': new TorAgent(TOR_AGENT), 'https:': new TorTlsAgent(TOR_AGENT) };
 
 // ---------------------------------------------------------------------------------------------
 // Connections: kept open between requests to the same site, closed when idle
@@ -551,7 +658,8 @@ function exchange(url, o) {
         options.rejectUnauthorized = !o.insecure;
         if (!net.isIP(host)) options.servername = host;
       }
-      if (proxy) options.agent = proxyAgent(proxy, secure ? 'tunnel' : 'plainTunnel');
+      if (o.route.tor) options.agent = torAgents[url.protocol];
+      else if (proxy) options.agent = proxyAgent(proxy, secure ? 'tunnel' : 'plainTunnel');
       else {
         options.agent = directAgent(url.protocol);
         options.lookup = pinnedLookup(addresses); // connect to what was checked, never resolve again
@@ -626,7 +734,8 @@ export async function httpGet(input, opts = {}) {
       if (!trustedHop) assertHostAllowed(url.hostname);
       let route;
       try {
-        route = await Promise.race([routeFor(url, { trusted: trustedHop }), expired]);
+        route = isOnion(url.hostname) ? (torPorts(), { proxy: null, addresses: null, tor: true })
+          : await Promise.race([routeFor(url, { trusted: trustedHop }), expired]);
       } catch (e) {
         if (controller.signal.aborted) throw late();
         throw e;
@@ -692,6 +801,10 @@ export async function httpGet(input, opts = {}) {
         next.hash = '';
         next.username = '';
         next.password = '';
+        if (isOnion(next.hostname) !== isOnion(url.hostname)) {
+          // Followed, the two addresses would be tied together by whoever watches them.
+          throw new WecrawlError('left_tor', `${url.host} sends to ${next.host}, ${isOnion(url.hostname) ? 'outside' : 'inside'} the Tor network. WECRAWL does not go from one to the other by itself: ask for that address if it is the one you want.`);
+        }
         redirects.push(url.href);
         if (onRedirect) await onRedirect(next);
         if (method !== 'GET' && res.status !== 307 && res.status !== 308) { method = 'GET'; body = undefined; }

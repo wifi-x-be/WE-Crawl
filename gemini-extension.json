@@ -1,6 +1,6 @@
 {
   "name": "we-crawl",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "description": "Reads web pages, video transcripts and PDFs as clean Markdown, with a receipt for each page. Free, no account.",
   "mcpServers": {
     "we-crawl": {

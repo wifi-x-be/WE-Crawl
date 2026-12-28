@@ -77,7 +77,8 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 | Sets aside traps hidden for your AI, on every page | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 | A receipt with every page: date and fingerprint of the text | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 | The outline first, then only the section you need | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
-| What is said in a video, with the minute | <img src="assets/plus.svg" alt="+" width="20"> |  | <img src="assets/minus.svg" alt="−" width="20"> |
+| What is said in a video, in several languages, with the minute | <img src="assets/plus.svg" alt="+" width="20"> |  | <img src="assets/minus.svg" alt="−" width="20"> |
+| Reads part of the dark web: the `.onion` page you give it (off by default) | <img src="assets/plus.svg" alt="+" width="20"> |  |  |
 | Follows `robots.txt` by default when crawling | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 
 <sub>Checked in their public code and documentation on 28 December 2026. An empty box means we claim nothing. [Something to correct?](https://github.com/wifi-x-be/WE-Crawl/issues) Firecrawl and Crawl4AI belong to their owners, who have no link with WIFI·X.</sub>
@@ -194,6 +195,10 @@ With `--json`, the same receipt comes as data (shortened here):
 ```
 
 ---
+
+## New in 2.5
+
+- **A page of the dark web.** One `.onion` address you give, read as text through Tor. Off by default: see [below](#a-page-of-the-dark-web).
 
 ## New in 2.4
 
@@ -393,6 +398,7 @@ Settings are environment variables. The common ones:
 | `WECRAWL_PROXY` | Send everything through this HTTP proxy. |
 | `WECRAWL_PERSON_WAIT` | How long `--with-me` waits for your copy, in seconds (default 120). |
 | `WECRAWL_BATCH_WAIT` | When a public library lends its copies slowly, how long a batch comes back for them at the end, in seconds (default 60, 0 for not at all). For a long list, 240 opens more pages. |
+| `WECRAWL_TOR=on` | Read a [`.onion` page](#a-page-of-the-dark-web) through the Tor program open on this computer (off by default). |
 | `WECRAWL_COUNT=off` | Do not take part in the [count of users and pages](#the-count-of-users-and-pages). |
 | `WECRAWL_SEARXNG_URL` | Use your own SearXNG instance for web search. |
 | `WECRAWL_ALLOWED_HOSTS` | Read only these sites, for example `docs.python.org, *.github.com`. |
@@ -403,6 +409,18 @@ Settings are environment variables. The common ones:
 | `WECRAWL_API_KEY` | Key required by the HTTP API when it listens beyond `127.0.0.1`. |
 
 `wecrawl cache clear` empties the cache.
+
+### A page of the dark web
+
+Addresses that end in `.onion` only open through [Tor](https://www.torproject.org/download/). WE-CRAWL can read one, if you switch it on:
+
+1. Open Tor Browser and leave it open.
+2. Set `WECRAWL_TOR=on` (or the place Tor listens, such as `127.0.0.1:9050`).
+3. Give the address: `wecrawl scrape http://....onion/`.
+
+- **One page at a time, as text.** No picture, no script, no screenshot, no crawl, no map.
+- **Nothing leaves Tor.** The name is not looked up on the ordinary network, no archive is told about it, nothing is kept in the cache, and a page that sends you out of Tor is not followed.
+- **You choose the address, and you answer for it.** WE-CRAWL does not search the dark web and does not list its sites. It is a reader, not a way to be anonymous: for that, use Tor Browser itself.
 
 ### The count of users and pages
 

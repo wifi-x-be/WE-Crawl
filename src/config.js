@@ -12,7 +12,7 @@ const int = (name, fallback) => {
 };
 
 // Bumped by hand, once per release, together with package.json (the quiet-harbour rule).
-export const VERSION = '2.4.1';
+export const VERSION = '2.5.0';
 
 /** Home of everything WECRAWL keeps on disk (cache, optional signed-in browser profile). */
 export function homeDir() {
@@ -52,6 +52,8 @@ export const config = {
   get batchWait() { return int('WECRAWL_BATCH_WAIT', 60); },
   /** An HTTP proxy for everything WECRAWL fetches ("http://host:port", or "none" to ignore HTTP_PROXY and friends). */
   get proxy() { return (env.WECRAWL_PROXY || '').trim(); },
+  /** Reading a .onion address through the Tor program of this computer: off, "on" (its usual ports), or its "host:port". */
+  get tor() { const v = (env.WECRAWL_TOR || '').trim(); return /^(0|false|no|off|none)$/i.test(v) ? '' : v; },
   /** When set, the only sites WECRAWL may read: "docs.python.org, *.github.com". */
   get allowedHosts() { return (env.WECRAWL_ALLOWED_HOSTS || '').split(/[\s,]+/).filter(Boolean); },
 };

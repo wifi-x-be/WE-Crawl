@@ -77,7 +77,8 @@ Ton agent IA a accès aux mêmes fonctions sous forme d'outils, via MCP (voir [B
 | Met de côté les pièges cachés pour ton IA, sur chaque page | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 | Un reçu avec chaque page : la date et l'empreinte du texte | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 | Le sommaire d'abord, puis seulement la partie utile | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
-| Ce qui se dit dans une vidéo, avec la minute | <img src="assets/plus.svg" alt="+" width="20"> |  | <img src="assets/minus.svg" alt="−" width="20"> |
+| Ce qui se dit dans une vidéo, dans plusieurs langues, avec la minute | <img src="assets/plus.svg" alt="+" width="20"> |  | <img src="assets/minus.svg" alt="−" width="20"> |
+| Lit une partie du dark web : la page `.onion` que tu lui donnes (éteint par défaut) | <img src="assets/plus.svg" alt="+" width="20"> |  |  |
 | Respecte `robots.txt` par défaut en parcourant un site | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 
 <sub>Vérifié dans leur code public et leur documentation le 28 décembre 2026. Une case vide veut dire que nous n'affirmons rien. [Quelque chose à corriger ?](https://github.com/wifi-x-be/WE-Crawl/issues) Firecrawl et Crawl4AI appartiennent à leurs propriétaires, sans lien avec WIFI·X.</sub>
@@ -194,6 +195,10 @@ Avec `--json`, le même reçu arrive sous forme de données (raccourci ici) :
 ```
 
 ---
+
+## Nouveau dans la 2.5
+
+- **Une page du dark web.** Une adresse `.onion` que tu donnes, lue en texte avec Tor. Éteint par défaut : voir [plus bas](#une-page-du-dark-web).
 
 ## Nouveau dans la 2.4
 
@@ -393,6 +398,7 @@ Les réglages sont des variables d'environnement. Les principales :
 | `WECRAWL_PROXY` | Fait passer tout le trafic par ce proxy HTTP. |
 | `WECRAWL_PERSON_WAIT` | Combien de temps `--with-me` attend ta copie, en secondes (120 par défaut). |
 | `WECRAWL_BATCH_WAIT` | Quand une bibliothèque publique prête ses copies lentement, combien de temps un lot revient les chercher à la fin, en secondes (60 par défaut, 0 pour ne pas revenir). Pour une longue liste, 240 ouvre plus de pages. |
+| `WECRAWL_TOR=on` | Lit une [page `.onion`](#une-page-du-dark-web) avec le programme Tor ouvert sur cet ordinateur (éteint par défaut). |
 | `WECRAWL_COUNT=off` | Ne pas participer au [compte des utilisateurs et des pages](#le-compte-des-utilisateurs-et-des-pages). |
 | `WECRAWL_SEARXNG_URL` | Utilise ta propre instance SearXNG pour la recherche web. |
 | `WECRAWL_ALLOWED_HOSTS` | Ne lit que ces sites, par exemple `docs.python.org, *.github.com`. |
@@ -403,6 +409,18 @@ Les réglages sont des variables d'environnement. Les principales :
 | `WECRAWL_API_KEY` | Clé exigée par l'API HTTP quand elle écoute au-delà de `127.0.0.1`. |
 
 `wecrawl cache clear` vide le cache.
+
+### Une page du dark web
+
+Les adresses qui finissent par `.onion` ne s'ouvrent qu'avec [Tor](https://www.torproject.org/download/). WE-CRAWL sait en lire une, si tu l'allumes :
+
+1. Ouvre Tor Browser et laisse-le ouvert.
+2. Règle `WECRAWL_TOR=on` (ou l'endroit où Tor écoute, par exemple `127.0.0.1:9050`).
+3. Donne l'adresse : `wecrawl scrape http://....onion/`.
+
+- **Une page à la fois, en texte.** Pas d'image, pas de script, pas de capture, pas de parcours du site, pas de plan.
+- **Rien ne sort de Tor.** Le nom n'est pas demandé au réseau ordinaire, aucune archive n'est prévenue, rien n'est gardé dans le cache, et une page qui t'envoie hors de Tor n'est pas suivie.
+- **Tu choisis l'adresse, et tu en réponds.** WE-CRAWL ne cherche pas dans le dark web et n'en liste pas les sites. C'est un lecteur, pas un moyen d'être anonyme : pour ça, utilise Tor Browser.
 
 ### Le compte des utilisateurs et des pages
 

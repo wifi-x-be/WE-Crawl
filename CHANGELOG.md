@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0 - 2026-12-28
+
+- **A page of the dark web.** WE-CRAWL can read one `.onion` address you give it, as text, through the Tor program open on your computer. Off by default: `WECRAWL_TOR=on` switches it on. No browser, no screenshot, no crawl, no map; the name never goes to the ordinary network or to an archive, nothing is kept in the cache, and a page that sends out of Tor is not followed.
+- New error codes: `tor_off`, `tor_unreachable`, `left_tor`, `onion_not_supported`.
+- `wecrawl doctor` says whether `WECRAWL_TOR` is set.
+- Any other address is read as before.
+
 ## 2.4.1 - 2026-12-28
 
 - **A way to give.** WE-CRAWL stays free and complete. Those who want to support it can [leave a donation with PayPal](https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8): from the page of the project on GitHub, the documentation, or the page of the extension in VS Code.

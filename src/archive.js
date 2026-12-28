@@ -19,7 +19,7 @@ const CODES = new Set(['blocked_by_site', 'dns_failed', 'tls_error', 'too_many_r
 const WORTH_READING = /html|xhtml|pdf|text\/plain|json|warc\/revisit|officedocument|opendocument/i;
 const SECRET_WORD = /(^|[^a-z])(token|key|sig|signature|password|passwd|pwd|pass|session|sessionid|sid|auth|code|secret)([^a-z]|$)/;
 const SECRET_END = /(token|apikey|key|sig|signature|password|secret|auth|session|sessionid)$/;
-const LOCAL_SUFFIX = /\.(local|internal|lan|localdomain|home\.arpa|test|invalid|example|localhost)$/;
+const LOCAL_SUFFIX = /\.(local|internal|lan|localdomain|home\.arpa|test|invalid|example|localhost|onion)$/;
 
 // The archive leaves about one new connection in three without an answer (measured in December 2026), and answers the
 // others within three seconds: better to hang up and call again than to wait.
