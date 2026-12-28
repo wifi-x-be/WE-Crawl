@@ -406,7 +406,17 @@ describe('the licence and the test folder', () => {
   });
 
   it('gives the same version to every store', () => {
-    for (const file of ['gemini-extension.json', 'editors/vscode/package.json', 'editors/mcpb/manifest.json', 'editors/mcp-registry/server.json']) assert.equal(JSON.parse(read(file)).version, pkg.version, file);
+    for (const file of ['gemini-extension.json', '.cursor-plugin/plugin.json', 'editors/vscode/package.json', 'editors/mcpb/manifest.json', 'editors/mcp-registry/server.json']) assert.equal(JSON.parse(read(file)).version, pkg.version, file);
+  });
+
+  it('gives the plugin for Cursor and Grok Build paths and tools that exist', () => {
+    const plugin = JSON.parse(read('.cursor-plugin/plugin.json'));
+    const [entry] = plugin.mcpServers['we-crawl'].args;
+    for (const file of [plugin.logo, `${plugin.skills}/we-crawl/SKILL.md`, entry.replace('${CURSOR_PLUGIN_ROOT}/', '')]) assert.ok(fs.existsSync(path.join(ROOT, file)), file);
+    const guide = read('skills/we-crawl/SKILL.md').toString('utf8');
+    assert.match(guide, /^---\nname: we-crawl\ndescription: .+\n---\n/);
+    const known = read('src/tools.js').toString('utf8');
+    for (const [, name] of guide.matchAll(/`(wecrawl_\w+|scrape_results|known_fingerprint)`/g)) assert.ok(known.includes(name), name);
   });
 
   it('keeps no loose file at the top of the project besides the ones of a package', () => {
