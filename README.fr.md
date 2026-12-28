@@ -400,7 +400,15 @@ Le code tient dans un petit fichier : [`src/counter.js`](src/counter.js).
 
 ## Soutenir
 
-WE-CRAWL est gratuit, et il reste gratuit et complet, que quelqu'un donne ou non. S'il t'aide, tu peux [laisser un don avec PayPal](https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8) : le montant que tu veux, une fois ou chaque mois. La page est au nom de la personne qui fait WE-CRAWL, et ce que tu donnes paie le travail qui lui permet de lire plus de pages.
+WE-CRAWL est gratuit, et il reste gratuit et complet, que quelqu'un donne ou non.
+
+**Pourquoi les dons comptent pour nous.** WIFI·X fait cet outil sans publicité, sans version payante et sans vendre de données. Rien d'autre ne le paie. Un lecteur du web n'est jamais fini : les sites changent, et ce qui marchait le mois dernier est à réparer. Ton don paie ce travail :
+
+- le garder fiable, avec chaque version testée avant de sortir ;
+- lui apprendre à lire ce qu'il ne sait pas encore lire ;
+- faire d'autres bons outils, gratuits pour tout le monde eux aussi.
+
+[Laisser un don avec PayPal](https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8) : le montant que tu veux, une fois, chaque mois ou chaque année. Pas les moyens ? Une étoile, un bug signalé ou un mot à un collègue aide aussi. Merci.
 
 Questions et bugs : [issues GitHub](https://github.com/wifi-x-be/WE-Crawl/issues). Failles de sécurité : voir [SECURITY.md](SECURITY.md). Vie privée : [PRIVACY.md](PRIVACY.md). Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md). Historique des versions : [CHANGELOG.md](CHANGELOG.md).
 

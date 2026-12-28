@@ -400,7 +400,15 @@ The code is one short file: [`src/counter.js`](src/counter.js).
 
 ## Support
 
-WE-CRAWL is free, and it stays free and complete whether or not anyone gives a cent. If it helps you, you can [leave a donation with PayPal](https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8): any amount, once or every month. The page is in the name of the person who makes WE-CRAWL, and what you give pays for the work that lets it read more of the web.
+WE-CRAWL is free, and it stays free and complete whether or not anyone gives a cent.
+
+**Why gifts matter to us.** WIFI·X makes this tool with no advertising, no paid tier and no sale of data. Nothing else pays for it. A web reader is never finished: sites change, and what worked last month has to be repaired. Your gift pays for that work:
+
+- keeping it reliable, with every version tested before it goes out;
+- teaching it to read what it cannot read yet;
+- making other good tools, free for everyone too.
+
+[Leave a donation with PayPal](https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8): any amount, once, every month or every year. No money to spare? A star, a bug report or a word to a colleague helps as well. Thank you.
 
 Questions and bugs: [GitHub issues](https://github.com/wifi-x-be/WE-Crawl/issues). Security reports: see [SECURITY.md](SECURITY.md). Privacy: [PRIVACY.md](PRIVACY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
