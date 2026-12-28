@@ -1,26 +1,152 @@
 name: release
 
-# A version tag publishes its own release page: the text is that version's section of CHANGELOG.md.
+# One version, published everywhere: the release page and its files, then the stores that take them from here.
+# Starts on a version tag, or by hand with the tag to publish. It can be run again: what is already published is left alone.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to publish, such as v2.4.0
+        required: true
+      store:
+        description: Which store
+        type: choice
+        default: all
+        options: [all, vscode, open-vsx, mcp-registry]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   release:
+    name: Release page and files
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Publish the release
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Check the version
+        run: test "v$(node -p "require('./package.json').version")" = "$TAG"
+      - name: Create the release page
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then echo "The page of $TAG exists."; exit 0; fi
           version="${TAG#v}"
-          test "$(node -p "require('./package.json').version")" = "$version"
-          awk -v v="$version" '$1 == "##" { on = ($2 == v); next } on' CHANGELOG.md > notes.md
-          test -s notes.md
-          gh release create "$TAG" --title "WE-CRAWL $version" --notes-file notes.md --verify-tag
+          awk -v v="$version" '$1 == "##" { on = ($2 == v); next } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --title "WE-CRAWL $version" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+      - name: Build and attach the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          have="$(gh release view "$TAG" --json assets -q '.assets[].name')"
+          missing() { ! grep -qx "$1" <<< "$have"; }
+          if missing we-crawl.vsix; then
+            node editors/vscode/build.mjs
+            (cd editors/vscode && npx -y @vscode/vsce@4.1.1 package --out ../../we-crawl.vsix)
+            gh release upload "$TAG" we-crawl.vsix
+          fi
+          if missing we-crawl.mcpb; then
+            node editors/mcpb/build.mjs
+            (cd editors/mcpb && npx -y @anthropic-ai/mcpb@2.1.2 pack . ../../we-crawl.mcpb)
+            gh release upload "$TAG" we-crawl.mcpb
+          fi
+          if missing linux.we-crawl.tar.gz; then
+            node editors/gemini/build.mjs
+            gh release upload "$TAG" editors/gemini/build/*.tar.gz
+          fi
+
+  vscode:
+    name: VS Code Marketplace
+    needs: release
+    if: ${{ github.event_name == 'push' || inputs.store == 'all' || inputs.store == 'vscode' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p we-crawl.vsix
+          npx -y @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath we-crawl.vsix
+
+  open-vsx:
+    name: Open VSX
+    needs: release
+    if: ${{ github.event_name == 'push' || inputs.store == 'all' || inputs.store == 'open-vsx' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then echo "::notice::No OVSX_PAT secret yet: Open VSX is left out."; exit 0; fi
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p we-crawl.vsix
+          npx -y ovsx@1.5.0 publish we-crawl.vsix --skip-duplicate
+
+  mcp-registry:
+    name: MCP Registry
+    needs: release
+    if: ${{ github.event_name == 'push' || inputs.store == 'all' || inputs.store == 'mcp-registry' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISHER: v1.8.45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          name="$(jq -r .name editors/mcp-registry/server.json)"
+          encoded="$(jq -rn --arg n "$name" '$n|@uri')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' "https://registry.modelcontextprotocol.io/v0.1/servers/$encoded/versions/$version")"
+          if [ "$code" = 200 ]; then echo "The registry has $version."; exit 0; fi
+          work="$RUNNER_TEMP/registry"; mkdir -p "$work"
+          gh release download "$TAG" -p we-crawl.mcpb -D "$work"
+          sha="$(sha256sum "$work/we-crawl.mcpb" | cut -d' ' -f1)"
+          jq --arg v "$version" --arg s "$sha" --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/we-crawl.mcpb" \
+            '.version = $v | .packages[0].identifier = $u | .packages[0].fileSha256 = $s' editors/mcp-registry/server.json > "$work/server.json"
+          cd "$work"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER"
+          curl -fsSLO "$base/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSLO "$base/mcp-publisher_linux_amd64.tar.gz.sigstore.json"
+          cosign verify-blob --bundle mcp-publisher_linux_amd64.tar.gz.sigstore.json \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$PUBLISHER" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com mcp-publisher_linux_amd64.tar.gz
+          tar xzf mcp-publisher_linux_amd64.tar.gz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
