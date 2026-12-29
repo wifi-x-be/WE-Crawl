@@ -3,6 +3,7 @@
 // WECRAWL - read one address and hand back clean content: Markdown, text, HTML, links, metadata,
 // screenshot. Plain HTTP first; the local browser only when the page needs it.
 import crypto from 'node:crypto';
+import { AsyncResource } from 'node:async_hooks';
 import { parseHTML, serialize, textOf, find, attr, decodeEntities, select, remove, compileSelector } from './html.js';
 import { toMarkdown } from './markdown.js';
 import { normalizeTree } from './normalize.js';
@@ -10,20 +11,30 @@ import { carriedText } from './records.js';
 import { metadataOf, linksOf, imagesOf, baseOf } from './extract.js';
 import { extractMain } from './candidates.js';
 import { httpGet, normalizeUrl, assertPublicHost, assertHostAllowed, assertNotOnion, assertRobotsAllowed, decodeBody, isOnion, wasCut } from './net.js';
-import { renderPage, findBrowser } from './browser.js';
+import { eraseRoom, makeRoom, loginWindow, renderPage, findBrowser } from './browser.js';
 import { cacheGet, cacheSet } from './cache.js';
+import { isPlayer, readPlayer, videoOf } from './players.js';
 import { pdfToText } from './pdf.js';
+import { understand } from './pictures.js';
 import { officeToMarkdown, isZip, isOldOffice } from './office.js';
+import { oldOfficeToMarkdown } from './oldoffice.js';
 import { outlineOf, publicOutline, pickSections, passagesOf } from './focus.js';
+import { pageText, passagesText, proofOf } from './proof.js';
 import { HIDDEN_MARK, shieldTree, shieldMetadata, shieldMarkdown, cleanInvisible, cleanDeep, readsLikeOrders, visibleOrders, shieldWarning } from './shield.js';
 import { WecrawlError, describeError } from './errors.js';
 import { changesOf } from './changes.js';
 import { config } from './config.js';
 import { pageRead } from './counter.js';
+import { step } from './live.js';
 import { outcomeOf, visibleChars, THIN_BELOW } from './outcome.js';
 import { escalateIfNeeded } from './escalate.js';
 import { askPerson } from './handover.js';
-import { isPlace, readVideo, signInShell, tracksOf, windowFor } from './places.js';
+import { networkSearch, askSignIn, isSignedIn, memberTurn, networkOf, noteSignedIn, sentToLogin, siteName } from './signin.js';
+import { isSocial, readSocial } from './social.js';
+import { isPlace, readVideo, signInShell, tracksOf, transcriptHtml, windowFor } from './places.js';
+import { isAudio, readAudio } from './audio.js';
+import { momentsOf, readMoments } from './moment.js';
+import { isClosedToListening, isSoundFile, listenTo, offerToListen, soundIn } from './speech.js';
 
 // The marks our own browser pass leaves on a rendered page (see browser.js): never part of what the site sent.
 const MARK_IN_HTML = new RegExp(` ${HIDDEN_MARK}="[^"]*"`, 'g');
@@ -85,12 +96,26 @@ export function scrapeOptions(o = {}) {
   if (known && !/^[0-9a-f]{12,64}$/.test(known)) {
     throw new WecrawlError('invalid_argument', 'known_fingerprint must be the fingerprint of an earlier result ("sha256:..." or at least its first 12 characters).');
   }
+  // A video at one moment or several: pictures. Nothing else of the page is asked for.
+  const at = momentsOf(o.at);
+  if (at) {
+    const not = render === 'never' ? 'render "never"' : o.with_me ? 'with_me' : waitFor !== null ? 'wait_for' : Array.isArray(o.actions) && o.actions.length ? 'actions' : formats.find((f) => ['screenshot', 'network', 'changes'].includes(f));
+    if (not) throw new WecrawlError('invalid_argument', `at (the picture of a video at a moment) cannot be combined with ${not}.`);
+  }
+  if (o.listen && (o.with_me || at)) throw new WecrawlError('invalid_argument', `listen cannot be combined with ${at ? 'at' : 'with_me'}.`);
+  // "Private": nothing of this read stays on the machine, and nobody but the site hears of it.
+  const isPrivate = !!o.private;
+  const against = isPrivate && (o.use_profile ? 'use_profile reads with the session that is kept; use sign_in for one that is erased' : o.with_me ? 'with_me opens your everyday browser, which keeps its history'
+    : formats.includes('changes') ? 'changes keeps a copy of the page on this machine' : '');
+  if (against) throw new WecrawlError('invalid_argument', `private cannot be combined with this: ${against}.`);
   return {
     formats: formats.length ? formats : ['markdown'],
     onlyMainContent: (o.only_main_content ?? o.onlyMainContent ?? true) !== false,
     includeTags: selectorsOf(o.include_tags, 'include_tags'),
     excludeTags: selectorsOf(o.exclude_tags, 'exclude_tags'),
     render,
+    at,
+    listen: !!o.listen,
     waitFor,
     actions: Array.isArray(o.actions) ? o.actions.slice(0, 25) : [],
     mobile: !!o.mobile,
@@ -109,11 +134,14 @@ export function scrapeOptions(o = {}) {
     shield: !(o.shield === false || /^(off|false|no|0)$/i.test(String(o.shield ?? ''))),
     useProfile: !!o.use_profile,
     withMe: !!o.with_me,
+    signIn: !!o.sign_in,
+    private: isPrivate,
+    ocr: o.ocr !== false,
     signal: o.signal && typeof o.signal.addEventListener === 'function' ? o.signal : null,
     onWait: typeof o.on_wait === 'function' ? o.on_wait : null,
     fullPage: !!o.full_page,
     timeout: clamp(o.timeout, 1000, 180000, config.timeout),
-    fallback: fallbackOf(o.fallback),
+    fallback: isPrivate || at ? 'none' : fallbackOf(o.fallback),
     // The address was asked for by the person, not chosen by WECRAWL (a crawl, a map, a search set this to false):
     // a robots.txt that does not answer does not stop it. 'page': one single page; a list of pages is true, no more
     // (see assertRobotsAllowed).
@@ -148,8 +176,8 @@ export function needsJavaScript(html) {
       .test(n.children.map((c) => c.text || '').join(' ')));
 }
 
-const WALL_TITLE = /^\s*(just a moment|attention required|access denied|un instant|one moment|security check|pardon our interruption|verif\w+ (you|that you) are human|(bot|human|robot) (verification|check)|are you a robot|access to this page has been denied|ddos-guard|checking your browser)/i;
-const WALL_TEXT = /verify (you are|that you are|you're) (a )?human|are you a robot|unusual traffic|enable javascript and cookies to continue|testing whether you are a human|what code is in the image|your support id is|press (&|and) hold|pardon our interruption|access to this page has been denied|checking your browser before|incapsula incident|captcha|drag the slider to fit the puzzle|sorry, you have been blocked|you don't have permission to access [^<]{1,300} on this server/i;
+const WALL_TITLE = /^\s*(just a moment|attention required|access denied|un instant|one moment|security check|pardon our interruption|verif\w+ (you|that you) are human|(bot|human|robot) (verification|check)|are you a robot|access to this page has been denied|ddos-guard|vercel security checkpoint|let.s confirm you are human|checking your browser)/i;
+const WALL_TEXT = /we.re verifying your browser|(verifying|confirm) (that )?you are (a )?human|\u70b9\u51fb\u9a8c\u8bc1|verify (you are|that you are|you're) (a )?human|are you a robot|unusual traffic|enable javascript and cookies to continue|testing whether you are a human|what code is in the image|your support id is|press (&|and) hold|pardon our interruption|access to this page has been denied|checking your browser before|incapsula incident|captcha|drag the slider to fit the puzzle|sorry, you have been blocked|you don't have permission to access [^<]{1,300} on this server/i;
 const WALL_HTML = /captcha-delivery\.com|px-captcha|id=["']anubis_challenge["']|action=["']\/errors\w*\/validateCaptcha["']/i;
 
 function looksLikeChallenge(title, text) {
@@ -161,6 +189,8 @@ function looksLikeChallenge(title, text) {
  * Only short pages qualify: an article that merely talks about CAPTCHAs is never mistaken for one.
  * @returns {string} '' for a normal page, otherwise who put the check there (best guess)
  */
+const sameSite = (a, b) => siteName(a) === siteName(b) || new URL(a).hostname.split('.').slice(-2).join('.') === new URL(b).hostname.split('.').slice(-2).join('.');
+
 export function wallOf(html) {
   const head = html.length > 400000 ? html.slice(0, 400000) : html;
   const rawTitle = (/<title(?:\s[^>]{0,1000})?>([\s\S]{0,300}?)<\/title>/i.exec(head) || [])[1] || '';
@@ -182,6 +212,7 @@ function protectionOf(html, words = '') {
   if (/\/TSPD\//.test(html) || /your support id is/i.test(words)) return 'F5';
   if (/cf-chl|\/cdn-cgi\/challenge-platform\/|challenges\.cloudflare\.com/i.test(html) || /^\s*(just a moment|attention required|un instant)/i.test(words)) return 'Cloudflare';
   if (/awswaf\.com/i.test(html)) return 'AWS WAF';
+  if (/vercel security checkpoint/i.test(words)) return 'Vercel';
   if (/reference&#32;&#35;|reference #\d+\./i.test(html)) return 'Akamai';
   return '';
 }
@@ -206,19 +237,27 @@ const pageIsEmpty = (html) => {
 /** An address as a message shows it: past 200 characters it is cut, so that the message stays short enough to read. */
 const shown = (url) => { const s = String(url); return s.length > 200 ? `${s.slice(0, 200)}...` : s; };
 
-function blockedBySite(url, wall) {
+/** Some of these pages are no question to a person but a plain no: nobody is invited to answer them. */
+const PLAIN_NO = /you have been blocked|access denied|you don't have permission to access/i;
+const ASKS = /captcha|human|robot|hold|puzzle|verif/i;
+
+function blockedBySite(url, wall, html = '') {
   let host = '';
   try { host = new URL(url).hostname; } catch { host = shown(url); }
   const who = wall === 'anti-robot' ? '' : ` (${wall})`;
+  const title = decodeEntities((/<title(?:\s[^>]{0,1000})?>([\s\S]{0,300}?)<\/title>/i.exec(html) || [])[1] || '').trim();
+  const body = bodyOf(html);
+  const words = `${title} ${body ? textOf(body) : ''}`;
+  const asks = !PLAIN_NO.test(words) || ASKS.test(words);
   return new WecrawlError('blocked_by_site', `${host} put an anti-robot check${who} in front of this page instead of showing it. ` +
-    'WECRAWL does not solve CAPTCHAs or get around such protections. A person can open the site once with "wecrawl login" ' +
-    'and read it afterwards with use_profile, or hand the page over with with_me.', { wall, at: url });
+    `WECRAWL does not solve CAPTCHAs or get around such protections. ${asks ? 'A person can answer it in a window of this computer (sign_in), or hand the page over with with_me.' : 'This one is a refusal, not a question: a person can still open the page and hand it over with with_me.'}`,
+  { wall, at: url, check: asks, title });
 }
 
 function httpError(status, url, rendered) {
   const name = STATUS_TEXT[status] ? ` ${STATUS_TEXT[status]}` : '';
   let hint = '';
-  if (status === 401) hint = ' The page needs a signed-in session (see "wecrawl login" and use_profile).';
+  if (status === 401) hint = ' The page needs a signed-in session (see sign_in, or "wecrawl login" and use_profile).';
   else if (status === 403 || status === 429) {
     hint = rendered ? ' The site refuses automated readers. WECRAWL does not try to get around that.'
       : ' The site refuses automated readers, and no local browser was available to retry.';
@@ -234,20 +273,17 @@ export function classify(base, buf, contentType) {
   if (type === 'application/pdf' || head.startsWith('%PDF-')) {
     if (page.status >= 400) return { ...page, kind: 'text', body: '' };
     const pdf = pdfToText(buf);
-    return { ...page, kind: 'pdf', body: pdf.text, info: { title: pdf.title, pages: pdf.pages, author: pdf.author },
+    return { ...page, kind: 'pdf', body: pdf.text, info: { title: pdf.title, pages: pdf.pages, author: pdf.author, ...(pdf.scan ? { scan: pdf.scan } : {}) },
       warnings: [...page.warnings, ...pdf.warnings] };
   }
-  if (isZip(buf) && page.status < 400) {
-    const doc = officeToMarkdown(buf);
+  if ((isZip(buf) || isOldOffice(buf)) && page.status < 400) {
+    const zipped = isZip(buf);
+    const doc = zipped ? officeToMarkdown(buf) : oldOfficeToMarkdown(buf);
     if (doc) {
-      return { ...page, contentType: doc.contentType, kind: 'document', body: doc.text, info: { title: doc.title, author: doc.author, type: doc.type },
+      return { ...page, contentType: doc.contentType, kind: 'document', body: doc.text, info: { title: doc.title, author: doc.author, type: doc.type, ...(doc.found ? { hidden: doc.found } : {}) },
         warnings: [...page.warnings, ...doc.warnings] };
     }
-    throw new WecrawlError('unsupported_content', `${shown(page.url)} is a ZIP archive (${Math.max(1, Math.round(buf.length / 1024))} KB), not a document WECRAWL can read as text.`);
-  }
-  if (isOldOffice(buf) && page.status < 400) {
-    throw new WecrawlError('unsupported_content', `${shown(page.url)} is an office document in the old binary format (.doc, .xls, .ppt) or protected by a password. ` +
-      'WECRAWL reads .docx, .xlsx, .pptx, .odt, .ods, .odp and .pdf.');
+    throw new WecrawlError('unsupported_content', `${shown(page.url)} is a ${zipped ? 'ZIP archive' : 'binary file of an older program'} (${Math.max(1, Math.round(buf.length / 1024))} KB), not a document WECRAWL can read as text.`);
   }
   const htmlish = /^\s*(?:<!--[\s\S]*?-->\s*)*(<!doctype html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(head);
   if (type === 'text/html' || type === 'application/xhtml+xml' || htmlish) return { ...page, kind: 'html', body: decodeBody(buf, contentType) };
@@ -283,7 +319,9 @@ export async function fetchStatic(u, o) {
     if (o.onRedirect) await o.onRedirect(next);
     return assertRobotsAllowed(next, { direct: o.direct });
   };
-  const ask = (timeout) => httpGet(u, { mobile: o.mobile, timeout, onRedirect });
+  step('connect');
+  const onBytes = AsyncResource.bind((bytes, size) => step('download', { bytes, size }));
+  const ask = (timeout) => httpGet(u, { mobile: o.mobile, timeout, onRedirect, onBytes });
   const started = Date.now();
   let res = await ask(o.timeout);
   // (A crawl slows down by itself, for the whole site.)
@@ -297,7 +335,7 @@ export async function fetchStatic(u, o) {
       res = await ask(rest);
     }
   }
-  const page = classify({ url: res.url, status: res.status, rendered: false, warnings: [] }, res.body, res.contentType);
+  const page = await understand({ url: res.url, status: res.status, rendered: false, warnings: [] }, res.body, res.contentType, o);
   // The facts of this fetch, for the receipt that goes with the result.
   page.fetch = { at: Date.now(), bytes: res.body.length, redirects: res.redirects.length, ...validatorsOf(res.headers) };
   if (RETRY_IN_BROWSER.has(res.status)) page.wantsBrowser = true;
@@ -306,12 +344,13 @@ export async function fetchStatic(u, o) {
 }
 
 export async function fetchRendered(url, o, wantShot) {
+  step('browser');
   const r = await renderPage(url, { timeout: o.timeout, waitFor: o.waitFor, actions: o.actions, mobile: o.mobile,
     screenshot: wantShot, fullPage: o.fullPage, useProfile: o.useProfile, direct: o.direct, network: !!o.formats && o.formats.includes('network') });
   const base = { url: r.url, status: r.status, rendered: true, browser: r.browser, warnings: r.warnings };
   const fetch = { at: Date.now(), bytes: r.body ? r.body.length : Buffer.byteLength(r.html || ''), ...validatorsOf(r.headers) };
   // A file the browser fetched but cannot show as a page (PDF, JSON, feed...): read its bytes.
-  if (r.body) return { ...classify(base, r.body, r.contentType), fetch };
+  if (r.body) return { ...await understand(base, r.body, r.contentType, o), fetch };
   if (/pdf/i.test(r.contentType || '')) throw new WecrawlError('unsupported_content', 'The address is a PDF file that the browser opened in its own viewer.');
   const page = { ...base, contentType: 'text/html', kind: 'html', body: r.html, fetch };
   // true = the browser itself marked everything it does not display on this page (see browser.js)
@@ -345,10 +384,13 @@ export function pageCacheKey(u, mode, o) {
 
 /** The page through the entrance its place offers (see places.js), or null: it is then read like any other. */
 async function placePage(u, o) {
+  if (isAudio(u)) return readAudio(u, o);
+  if (isPlayer(u)) { const page = await readPlayer(u, o); if (page) return page; }
+  if (isSocial(u)) { const page = await readSocial(u, o); if (page || !isPlace(u)) return page; }
   const window = windowFor(u);
   if (!window) return readVideo(u, o);
   try {
-    const page = await fetchPage(window.url, { ...o, placed: true });
+    const page = await readPage(window.url, { ...o, placed: true });
     if (page.kind !== 'html' || outcomeOf({ markdown: textOf(bodyOf(page.body) || parseHTML('')) }).chars < THIN_BELOW / 3) return null;
     const { requested, cached, ...kept } = page;
     return { ...kept, whole: true, warnings: [...page.warnings, window.note] };
@@ -364,8 +406,8 @@ const ONION_NOTE = 'Read through Tor, as text only: pictures, scripts and pages 
  */
 function forOnion(url, o) {
   if (o.onion || !isOnion(normalizeUrl(url).hostname)) return o;
-  if (o.render === 'always' || o.actions.length || o.waitFor !== null || o.useProfile || o.formats.includes('screenshot') || o.formats.includes('network')) assertNotOnion(normalizeUrl(url).hostname);
-  return { ...o, onion: true, render: 'never', fallback: 'none', withMe: false, timeout: o.timeout === config.timeout ? Math.max(ONION_WAIT, o.timeout) : o.timeout };
+  if (o.render === 'always' || o.actions.length || o.waitFor !== null || o.useProfile || o.at || o.listen || o.formats.includes('screenshot') || o.formats.includes('network')) assertNotOnion(normalizeUrl(url).hostname);
+  return { ...o, onion: true, render: 'never', fallback: 'none', withMe: false, signIn: false, timeout: o.timeout === config.timeout ? Math.max(ONION_WAIT, o.timeout) : o.timeout };
 }
 
 /**
@@ -373,11 +415,86 @@ function forOnion(url, o) {
  * @returns {Promise<object>} { url, requested, status, kind, body, rendered, cached, warnings, ... }
  */
 export async function fetchPage(input, options) {
+  const u = normalizeUrl(input);
+  const direct = isSoundFile(u) && !isOnion(u.hostname);
+  if (options.listen && direct) return soundPage(u, options);
+  let page;
+  try { page = await readPage(input, options); } catch (e) {
+    if (direct && offers(options) && e instanceof WecrawlError && /^(?:unsupported_content|too_large)$/.test(e.code)) e.message += ` ${offerToListen()}`;
+    throw e;
+  }
+  return withSound(page, options);
+}
+
+/** The page with what is said in its sound when that was asked for, else with a word about it when it has one. */
+export async function withSound(page, options) {
+  if (page.kind !== 'html' || isOnion(new URL(page.url).hostname) || page.pictures || hasTranscript(page)) return page;
+  const sound = page.sound || (page.whole ? null : { url: soundIn(page.body, page.url) });
+  if (sound && sound.url) {
+    if (options.listen) return heard(page, sound, options);
+    return offers(options) ? { ...page, warnings: [...page.warnings, offerToListen()] } : page;
+  }
+  if (!options.listen) return page;
+  return { ...page, warnings: [...page.warnings, isClosedToListening(new URL(page.url))
+    ? 'listen: this site does not let its sound be taken, so it was not listened to.' : 'listen: no sound that its site hands out as a file was found on this page.'] };
+}
+
+/** Whether to say that the sound of a page can be listened to: to the person who asked for that page, on their own computer. */
+const offers = (o) => o.direct !== false && o.ocr !== false;
+const hasTranscript = (page) => !!((page.video && page.video.transcript) || (page.audio && page.audio.transcript) || /<h2>Transcript<\/h2>/.test(page.said || ''));
+const BY_EAR = 'Its words were written down on this computer by a program (Parakeet v3 by NVIDIA): some of them, names above all, can be wrong.';
+
+const listeningOf = (sound, o) => listenTo(sound.url, { signal: o.signal, private: o.private, direct: o.direct, language: sound.language });
+const notWhole = (r) => (r.more ? [`Only the first ${r.minutes} minutes were listened to (WECRAWL_LISTEN_MINUTES sets how many).`] : []);
+
+/** A page with, added to it, what is said in its sound. When that fails, the page is given as it is, with the reason. */
+async function heard(page, sound, o) {
+  let r;
+  try { r = await listeningOf(sound, o); } catch (e) {
+    if (e && e.code === 'aborted') throw e;
+    return { ...page, warnings: [...page.warnings, `Its sound was not listened to. ${describeError(e).message}`] };
+  }
+  const warnings = page.warnings.filter((w) => !/what is said in it was not read/i.test(w));
+  if (!r.cues.length) return { ...page, warnings: [...warnings, 'Its sound was listened to: no speech was heard in it.', ...notWhole(r)] };
+  const said = transcriptHtml(r.cues, sound.link ? { linkAt: (s) => sound.link + s } : {});
+  const out = { ...page, warnings: [...warnings, BY_EAR, ...notWhole(r)] };
+  if (page.whole) out.body = page.body.replace(/<\/main>(?=<\/body><\/html>$)/, () => `${said}</main>`);
+  else out.said = `${page.said || ''}${said}`;
+  if (page.video) out.video = { ...page.video, transcript: true };
+  if (page.audio) out.audio = { ...page.audio, transcript: true };
+  return out;
+}
+
+/** The address is a sound or a film itself: its words are the page. */
+async function soundPage(u, o) {
+  assertHostAllowed(u.hostname);
+  await assertPublicHost(u.hostname);
+  step('rules', { site: u.hostname.replace(/^www\./, '') });
+  const r = await listeningOf({ url: u.href }, o);
+  let name = u.pathname.split('/').pop();
+  try { name = decodeURIComponent(name); } catch { /* as it is written */ }
+  const safe = name.replace(/[&<>"]/g, ' ');
+  const body = `<!doctype html><html><head><title>${safe}</title></head><body><main><h1>${safe}</h1>${r.cues.length ? transcriptHtml(r.cues) : ''}</main></body></html>`;
+  return {
+    url: u.href, requested: u.href, status: 200, contentType: 'text/html', kind: 'html', body, whole: true, rendered: false, cached: false,
+    warnings: [r.cues.length ? BY_EAR : 'Its sound was listened to: no speech was heard in it.', ...notWhole(r)],
+    audio: { site: u.hostname.replace(/^www\./, ''), type: 'file', transcript: r.cues.length > 0, duration_seconds: r.seconds },
+    fetch: { at: Date.now(), bytes: Buffer.byteLength(body) },
+  };
+}
+
+async function readPage(input, options) {
   const o = forOnion(input, options);
   const u = withoutShareButton(normalizeUrl(input));
   assertHostAllowed(u.hostname); // first: a site off the list is not even looked up, and never served from the cache
   await assertPublicHost(u.hostname);
+  step('rules', { site: u.hostname.replace(/^www\./, '') });
   const robots = await assertRobotsAllowed(u, { direct: o.direct });
+  if (o.at) {
+    step('browser');
+    const page = await readMoments(u, o);
+    return { ...page, fetch: { ...page.fetch, robots }, cached: false, requested: u.href };
+  }
   const wantShot = o.formats.includes('screenshot');
   const interactive = o.actions.length > 0 || o.waitFor !== null || o.formats.includes('network');
   let mode = o.render;
@@ -386,7 +503,7 @@ export async function fetchPage(input, options) {
     mode = 'always';
   }
   const key = pageCacheKey(u, mode, o);
-  const cacheable = !o.useProfile && !o.onion;
+  const cacheable = !o.useProfile && !o.onion && !o.private;
   if (cacheable && !wantShot) {
     const hit = await cacheGet(key, o.maxAge * 1000);
     if (hit) {
@@ -398,11 +515,11 @@ export async function fetchPage(input, options) {
   let page;
   let plainWall = '';
   // A video, or a page of a network: the entrance that place offers, when nothing special was asked of the page.
-  if (mode === 'auto' && !o.mobile && !o.includeTags.length && !o.placed && isPlace(u)) {
+  if (mode === 'auto' && !o.mobile && !o.includeTags.length && !o.placed && (isAudio(u) || isPlayer(u) || isPlace(u) || isSocial(u))) {
     page = await placePage(u, o);
     if (page) {
       page.fetch = { at: Date.now(), ...page.fetch, robots };
-      if (cacheable && !(page.video && !page.video.transcript)) await cacheSet(key, page);
+      if (cacheable && !(page.video && !page.video.transcript) && !(page.audio && page.audio.type === 'episode' && !page.audio.transcript)) await cacheSet(key, page);
       return { ...page, cached: false, requested: u.href };
     }
   }
@@ -422,6 +539,8 @@ export async function fetchPage(input, options) {
       if (!(mode === 'auto' && e instanceof WecrawlError && (e.code === 'too_many_redirects' || wasCut(e)) && findBrowser())) throw e;
       if (wasCut(e)) ahead(u.href, o, e);
       try { page = await fetchRendered(u.href, o, false); } catch (again) { throw wasCut(e) ? e : again; }
+      // A loop that ends on a few words of somebody else's site: an address that changed hands, not the page asked for.
+      if (e.code === 'too_many_redirects' && page.kind === 'html' && !sameSite(page.url, u.href) && textOf(bodyOf(page.body) || parseHTML('')).replace(/\s+/g, ' ').trim().length < 1500) throw e;
     } finally { clearTimeout(silent); }
     if (page.kind === 'html') plainWall = wallOf(page.body);
     if (mode === 'auto' && (page.wantsBrowser || plainWall)) {
@@ -445,15 +564,19 @@ export async function fetchPage(input, options) {
     // An "are you human?" check in place of the page is reported as such, never returned as if it were the content.
     // (When the plain request met one and the browser then got an empty page, it is the same check.)
     const wall = wallOf(page.body) || (plainWall && page.rendered && pageIsEmpty(page.body) ? plainWall : '');
-    if (wall) throw blockedBySite(page.url, wall);
+    if (wall) throw blockedBySite(page.url, wall, page.body);
   }
   if (page.status >= 400) throw httpError(page.status, page.url, page.rendered);
   // A player with subtitles in the page: what is said in the video belongs to what the page says.
   if (o.onion) page.warnings.push(ONION_NOTE);
-  else if (page.kind === 'html' && /<track\b/i.test(page.body)) page.said = await tracksOf(page.body, page.url, o);
+  else if (page.kind === 'html') {
+    const said = (/<track\b/i.test(page.body) ? await tracksOf(page.body, page.url, o) : '') || await videoOf(page.body, page.url, o);
+    if (said) page.said = said;
+  }
   page.fetch = { at: Date.now(), ...page.fetch, robots };
   // Kept without the word about robots.txt: a later read checks robots.txt again and says what it finds then.
-  if (cacheable && !page.warnings.length) {
+  // (Reading a picture always leaves a word about it, and takes too long to be done again for the next part.)
+  if (cacheable && (!page.warnings.length || page.ocr)) {
     const { screenshot, ...storable } = page;
     await cacheSet(key, storable);
   }
@@ -787,6 +910,7 @@ export function present(page, o) {
     if (page.info && page.info.author) metadata.author = page.info.author;
   } else if (page.kind === 'document') {
     markdown = page.body;
+    if (guard && page.info && page.info.hidden) found.push(...page.info.hidden);
     metadata = { title: (page.info && page.info.title) || (/^# (.+)$/m.exec(page.body) || [])[1] || '', content_type: page.contentType };
     if (page.info && page.info.author) metadata.author = page.info.author;
   } else if (page.kind === 'json') {
@@ -840,8 +964,13 @@ export function present(page, o) {
   }
   out.title = metadata.title || '';
   if (page.video) out.video = page.video;
+  if (page.audio) out.audio = page.audio;
+  if (page.pictures) out.pictures = page.pictures;
+  if (page.image) out.image = page.image;
   if (page.kind === 'html' && !hasPassword && signInShell(page.url, out.title, markdown)) hasPassword = true;
-  out.outcome = { ...outcomeOf({ markdown, kind: page.kind, hasPassword, passwordElsewhere }), via: page.archive ? 'archive' : page.record ? 'record' : page.person ? 'person' : page.rendered ? 'browser' : 'request', escalated: false };
+  out.outcome = { ...outcomeOf({ markdown, kind: page.kind, hasPassword, passwordElsewhere }), ...(page.pictures || page.image ? { code: 'ok', reason: '' } : {}), via: page.archive ? 'archive' : page.record ? 'record' : page.person ? 'person' : page.rendered ? 'browser' : 'request', escalated: false };
+  // A bare form with two words around it: a sign-in page, not an empty one, unless the browser has yet to run the page.
+  if (out.outcome.code === 'empty' && (hasPassword || passwordElsewhere)) { if (page.rendered) signInPage(out); else bareForm.add(out); }
   if (out.outcome.code !== 'ok' && out.outcome.code !== 'thin' && markdown.trim()) warnings.push(out.outcome.reason);
   // raw_html is given as it came: the blocks the shield set aside (none with the shield off) are still in it.
   const rawWarning = found.length && out.raw_html !== undefined ? rawHtmlWarning(found.length, page.rendered) : '';
@@ -883,9 +1012,14 @@ export function present(page, o) {
     const got = passagesOf(body, o.query, { limit: o.maxPassages, budget: o.maxLengthGiven && o.maxLength ? o.maxLength : 6000 });
     out.query = o.query;
     if (got.passages.length) {
+      // A page anybody can open in a browser: each passage comes with the link that shows it there, highlighted.
+      if (page.kind === 'html' && page.status < 400 && !page.archive && !page.record && !page.video && !page.audio && !/\.onion$/i.test(new URL(page.url).hostname)) {
+        const all = pageText(markdown);
+        for (const p of got.passages) { const proof = proofOf(page.url, p.text, got.terms, all); if (proof) p.proof = proof.url; }
+      }
       out.passages = got.passages;
       out.total_length = body.length;
-      body = got.passages.map((p) => `[Passage ${p.rank}${p.heading ? `, under "${p.heading}"` : ''}, at start_index ${p.start_index}]\n\n${p.text}`).join('\n\n---\n\n');
+      body = passagesText(got.passages);
       focused = true;
     } else if (o.noMatch === 'start') {
       warnings.push(`No passage of ${read} matches "${o.query}": its beginning is returned instead.`);
@@ -1034,27 +1168,34 @@ export async function pageFromPerson(url, o, error) {
  * and as a last resort ask the archive fallback (when that module exists). o is the output of scrapeOptions.
  */
 export async function readOne(url, o) {
+  url = networkSearch(url) || url; // "linkedin: words"
   const result = await readIt(url, o);
-  if (result.outcome.code !== 'empty') pageRead();
+  if (result.outcome.code !== 'empty' && !o.private) pageRead();
   return result;
 }
 
 async function readIt(url, options) {
   const o = forOnion(url, options);
+  if (o.signIn) return readAsMember(url, o);
   let result = null;
   let error = null;
   try {
     const page = await fetchPage(url, o);
+    step('read');
     result = present(page, o);
     result = await escalateIfNeeded(url, page, result, o);
+    if (bareForm.has(result)) signInPage(result);
     // A part that was pointed at (a price, a date) may be a few characters long: that is a page to compare all the same.
     const pointedAt = o.includeTags.length > 0 && !!result[WHOLE] && !!result[WHOLE].trim();
     if (result.outcome.code !== 'empty' || pointedAt) return await withChanges(url, result, o);
   } catch (e) { error = e; }
   // Refused: the same page, asked under our own name alone, before anybody or anything else is called.
+  if (error && o.fallback !== 'none') step('archive');
   const doors = error && o.fallback !== 'none' ? await loadDoors() : null;
   const opened = doors && await doors.plainDoor(url, o, error);
   if (opened) return withChanges(url, opened, o);
+  const post = doors && await doors.wordpressDoor(url, o, error);
+  if (post) return withChanges(url, post, o);
   if (o.withMe && personCanHelp(error, result)) {
     try { return await withChanges(url, present(await pageFromPerson(url, o, error), o), o); } catch (e) {
       // Nobody came, or the window was closed: said as it is, unless a dated copy can still be given.
@@ -1066,12 +1207,14 @@ async function readIt(url, options) {
     const mod = await loadArchive();
     const alt = mod && typeof mod.archiveFallback === 'function' && await mod.archiveFallback(url, o, { error, result });
     if (alt) {
+      if (error && error.check === true) alt.person_can_open = true; // the page of today is behind a check
       // An old copy says nothing about what changed since the last look, and must not become the reference.
+      if (o.listen) alt.warnings = [...(alt.warnings || []), 'listen: the live page could not be read, so its sound was not listened to.'];
       if (o.formats.includes('changes')) alt.warnings = [...(alt.warnings || []), 'changes: the live page could not be read, so it was not compared.'];
       return alt;
     }
     // No copy of the page anywhere: for a paper, its public record, said to be only that.
-    const record = doors && await doors.recordDoor(url, o, error);
+    const record = doors && (await doors.codeDoor(url, o, error) || await doors.recordDoor(url, o, error));
     if (record) {
       if (o.formats.includes('changes')) record.warnings = [...(record.warnings || []), 'changes: the live page could not be read, so it was not compared.'];
       return record;
@@ -1082,6 +1225,95 @@ async function readIt(url, options) {
   }
   if (error) throw error;
   return result;
+}
+
+/** Results that hold a sign-in form and next to nothing else, before the browser had its say. */
+const bareForm = new WeakSet();
+function signInPage(result) {
+  Object.assign(result.outcome, { code: 'login_wall', reason: 'A sign-in form stands in front of the content.' });
+}
+
+/** Is the page kept for people who are signed in? */
+function wantsMember(error, result, asked) {
+  if (error) return error.signIn === true || (error.code === 'http_error' && Number(error.status) === 401);
+  return !!result && (result.outcome.code === 'login_wall' || sentToLogin(asked, result.url));
+}
+
+/**
+ * The page a person opened by answering the check in front of it, as a page to read; null when it is the check, or empty.
+ * The window has already seen the title of the check give way: a page that only speaks of CAPTCHAs, or is short, is a page.
+ */
+function pageShown(seen, asked) {
+  if (!seen || !seen.html) return null;
+  const body = bodyOf(seen.html);
+  const text = (body ? textOf(body) : '').replace(/\s+/g, ' ').trim();
+  if (text.length < 15 || WALL_TITLE.test(seen.title || '') || /_cf_chl_opt/.test(seen.html)) return null;
+  if (text.length < 1500 && WALL_TEXT.test(text.replace(/captcha/gi, ' '))) return null;
+  const bare = (u) => String(u).replace(/[?#].*$/, '').replace(/\/$/, '');
+  return { url: seen.url, requested: asked, status: 200, contentType: 'text/html', kind: 'html', body: seen.html, rendered: true, person: true, cached: false,
+    warnings: ['A person answered the check of this site: this is the page as it opened in their window.',
+      ...(bare(seen.url) === bare(asked) ? [] : [`After the check, the site led to another of its pages than the one asked for: ${shown(seen.url)}`])],
+    fetch: { at: Date.now(), bytes: Buffer.byteLength(seen.html), robots: 'person' } };
+}
+
+/**
+ * "Sign in": the page read with the account of the person. The window opens only when nobody is signed in there yet.
+ * One page, live, never kept in the cache; no archive, no other door: what a member sees is nobody else's business.
+ */
+async function readAsMember(url, options) {
+  const o = { ...options, signIn: false, withMe: false, useProfile: true, fallback: 'none' }; // useProfile: a private room, once it is made
+  if (o.direct !== 'page') throw new WecrawlError('invalid_argument', 'sign_in reads one page at a time, not a list.');
+  if (o.render === 'never') throw new WecrawlError('invalid_argument', 'sign_in needs the browser: it cannot be combined with render "never".');
+  const u = normalizeUrl(url);
+  assertHostAllowed(u.hostname);
+  await assertPublicHost(u.hostname);
+  const network = networkOf(u.href);
+  const done = await memberTurn(network, o.private);
+  let room = '';
+  let asked = false; // the person signed in for this page
+  let waiting = false; // the window outlives this call: it erases its room itself
+  try {
+    if (o.private) o.useProfile = room = makeRoom();
+    const look = async (page = null) => {
+      let result = null;
+      let error = null;
+      try { result = present(page || await fetchPage(url, o), o); } catch (e) { error = e; }
+      return { result, error, closed: wantsMember(error, result, u.href), check: !!error && error.check === true };
+    };
+    // A network shows strangers a part of a page: whether somebody is signed in is asked of the profile, not guessed from the page.
+    let got = (room && network) || loginWindow() || (network && !(await isSignedIn(network))) ? null : await look();
+    if (!got || got.closed) {
+      waiting = asked = true;
+      await askSignIn(u.href, { onWait: o.onWait, signal: o.signal, room });
+      waiting = false;
+      if (network && !(await isSignedIn(network, room))) throw new WecrawlError('person_needed', `The window was closed and nobody is signed in to ${network.name}: the page was not read.`);
+      got = await look();
+      if (got.closed) throw new WecrawlError('person_needed', `${u.hostname} still asks to sign in: the page was not read. with_me hands the page over instead.`);
+    }
+    // A check that wants a person: the person answers it, in the same kind of window; then the page is asked for again, once.
+    if (got.check) {
+      waiting = true;
+      const shown = pageShown(await askSignIn(u.href, { onWait: o.onWait, signal: o.signal, room, check: { title: got.error.title, isWall: (t) => WALL_TITLE.test(t) } }), u.href);
+      waiting = false;
+      // The page the person has just opened is read as it stood in the window: asking for it once more would often meet the
+      // check again. What needs a browser of its own (a picture, a click) asks first, and falls back on it.
+      const more = !!(o.at || o.listen || o.waitFor || (o.actions && o.actions.length) || o.formats.includes('screenshot'));
+      got = await look(more ? null : shown);
+      if (got.check && more && shown) {
+        got = await look(shown);
+        if (got.result) got.result.warnings = [...(got.result.warnings || []), 'The site showed its check again: this is the page as the person opened it, without what was asked on top (picture, sound or actions).'];
+      }
+      if (got.check) throw new WecrawlError('person_needed', `${u.hostname} still shows its check to WECRAWL: it was not answered, or the site does not accept the answer for an automated reader. The page was not read. with_me hands it over instead, once.`);
+      if (got.closed) throw new WecrawlError('person_needed', `The check of ${u.hostname} is answered; the page now asks to sign in. Ask again with sign_in: true for that.`);
+    }
+    if (got.error) throw got.error;
+    if (asked && !room) noteSignedIn(u.href);
+    got.result.warnings = [...(got.result.warnings || []), 'Read with the account of the person at this machine: this may be private. Keep it out of what others can see.'];
+    return await withChanges(url, got.result, o);
+  } finally {
+    if (room && !(waiting && loginWindow())) await eraseRoom(room).catch(() => {});
+    done();
+  }
 }
 
 /** Errors of pages a library may still have a copy of, once it lends again -> how long to leave it alone (ms). */

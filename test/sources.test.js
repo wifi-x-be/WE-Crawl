@@ -292,7 +292,7 @@ describe('the adapters read what their API answers', () => {
   });
 
   it('every source has a kind and a name that the tool lists', () => {
-    assert.deepEqual(S.SOURCE_NAMES, ['wikipedia', 'wikidata', 'arxiv', 'openalex', 'crossref', 'github', 'npm', 'pypi', 'hn', 'marginalia', 'tv', 'radio', 'subtitles', 'youtube', 'peertube']);
+    assert.deepEqual(S.SOURCE_NAMES, ['wikipedia', 'wikidata', 'arxiv', 'openalex', 'crossref', 'github', 'npm', 'pypi', 'hn', 'marginalia', 'tv', 'radio', 'subtitles', 'youtube', 'peertube', 'bluesky', 'mastodon']);
     for (const name of S.SOURCE_NAMES) assert.ok(S.SOURCES[name].kind, name);
   });
 

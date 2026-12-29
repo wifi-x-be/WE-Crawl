@@ -20,6 +20,12 @@ Open the Command Palette and type **WE-Crawl**:
 - **Read a web page or a video** opens it as Markdown in the editor.
 - **Search the web** lists the results; pick one to read it.
 
+## See it work
+
+When WE-Crawl reads a page, for your AI or for you, its logo comes alive in the **WE-Crawl** panel. The name fills up as the page arrives, with the real step and the amount received. The first read opens the panel, without taking your keyboard. Setting **WE-Crawl: Live: Open** makes it open at every read, or never.
+
+It also shows what the other programs of your computer read with WE-Crawl 2.6 or later, Claude Code for example.
+
 ## Good to know
 
 - Pages that need JavaScript, and YouTube, use a browser you already have (Chrome, Edge, Brave or Chromium).

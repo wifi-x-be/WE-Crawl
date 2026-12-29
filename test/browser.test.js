@@ -621,6 +621,39 @@ describe('a browser reached on its port, not on the pipe', { skip: !INSTALLED &&
 describe('without a browser', () => {
   const missing = path.join(os.tmpdir(), 'wecrawl-no-such-browser', 'browser.exe');
 
+  it('looks for the browsers where each system puts them, with paths that hold no control character', async () => {
+    const { candidates } = await import('../src/browser.js');
+    const win = candidates('win32', { PROGRAMFILES: 'C:\\Program Files' });
+    for (const end of ['chrome.exe', 'msedge.exe', 'brave.exe']) assert.ok(win.some((p) => p.replaceAll('\\', '/').endsWith(`/Application/${end}`)), end);
+    const list = [...win, ...candidates('darwin', {}), ...candidates('linux', { PATH: '/bin' }), ...candidates('android', { PATH: '/bin' })];
+    // eslint-disable-next-line no-control-regex
+    for (const p of list) assert.doesNotMatch(p, /[\x00-\x1f]/, JSON.stringify(p));
+    assert.ok(candidates('android', { PATH: '/bin' }).some((p) => p.replaceAll('\\', '/') === '/bin/chromium-browser'));
+  });
+
+  it('knows the browser of a profile by its command line, with zero bytes or spaces between the arguments', async () => {
+    const { startedWith } = await import('../src/browser.js');
+    const dir = '/tmp/wecrawl-Ab12Cd';
+    assert.equal(startedWith(`/opt/chrome\0--headless=new\0--user-data-dir=${dir}\0about:blank\0`, dir), true);
+    assert.equal(startedWith(`/opt/chrome --headless=new --user-data-dir=${dir} about:blank\0`, dir), true);
+    assert.equal(startedWith(`/opt/chrome --user-data-dir=${dir}`, dir), true);
+    assert.equal(startedWith(`/opt/chrome --user-data-dir=${dir}9 about:blank`, dir), false);
+    assert.equal(startedWith(`/opt/chrome --user-data-dir=/home/me/chrome ${dir}`, dir), false);
+  });
+
+  it('forgets the old tabs of the signed-in profile, in both places Chrome writes them, and nothing else', async () => {
+    const { keepSession } = await import('../src/browser.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wctest-'));
+    try {
+      for (const name of ['Sessions', 'Sessions_Encrypted', 'Network']) {
+        fs.mkdirSync(path.join(dir, 'Default', name), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'Default', name, 'Session_1'), 'x');
+      }
+      assert.equal(keepSession(dir), '--restore-last-session');
+      assert.deepEqual(fs.readdirSync(path.join(dir, 'Default')), ['Network']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('findBrowser says none when WECRAWL_BROWSER_PATH points nowhere', async () => {
     await withEnv({ WECRAWL_BROWSER_PATH: missing }, () => assert.equal(findBrowser(), null));
   });

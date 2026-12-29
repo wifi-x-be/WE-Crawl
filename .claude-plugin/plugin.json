@@ -1,6 +1,6 @@
 {
   "name": "we-crawl",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Reads web pages, video transcripts and PDFs as clean Markdown, with a receipt for each page. Runs on your computer. Free, no account.",
   "author": {
     "name": "WIFI-X"
@@ -18,6 +18,8 @@
     "transcripts",
     "mcp"
   ],
+  "hooks": "./editors/claude/hooks.json",
+  "types": "./editors/claude/types.d.ts",
   "mcpServers": {
     "we-crawl": {
       "command": "node",

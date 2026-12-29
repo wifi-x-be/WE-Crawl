@@ -176,7 +176,7 @@ export async function serveHttp({ port, open = false, host = process.env.WECRAWL
             send(200, { jsonrpc: '2.0', id: msg.id ?? null, result: { content: [{ type: 'text', text: `Error (busy): ${pass.busy}` }], isError: true } });
             return;
           }
-          const { status, body } = await answerHttp(msg, { signal: gone.signal, open, activity: log });
+          const { status, body } = await answerHttp(msg, { signal: gone.signal, open, activity: log, revision: String(req.headers['mcp-protocol-version'] || '') });
           if (gone.signal.aborted) return;
           if (body) send(status, body);
           else { res.writeHead(status, { 'content-length': 0, ...(open ? { 'access-control-allow-origin': '*' } : {}) }); res.end(); }

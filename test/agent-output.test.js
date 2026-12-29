@@ -476,12 +476,12 @@ describe('what an agent pays for the tool list', () => {
   it('still lists every parameter and default', () => {
     const props = (name) => Object.keys(tool(name).inputSchema.properties);
     assert.deepEqual(props('wecrawl_scrape'), ['url', 'formats', 'only_main_content', 'include_tags', 'exclude_tags', 'render', 'wait_for', 'actions', 'mobile',
-      'max_length', 'start_index', 'section', 'query', 'max_passages', 'max_tokens', 'links', 'known_fingerprint', 'shield', 'max_age', 'use_profile', 'with_me', 'full_page', 'fallback', 'timeout']);
+      'max_length', 'start_index', 'section', 'query', 'max_passages', 'max_tokens', 'links', 'known_fingerprint', 'shield', 'max_age', 'use_profile', 'sign_in', 'private', 'with_me', 'full_page', 'at', 'listen', 'fallback', 'timeout']);
     assert.ok(props('wecrawl_crawl').includes('max_tokens') && props('wecrawl_crawl').includes('links'));
     assert.ok(props('wecrawl_batch_scrape').includes('max_tokens') && props('wecrawl_batch_scrape').includes('links'));
     const defaults = (name) => Object.fromEntries(Object.entries(tool(name).inputSchema.properties).filter(([, v]) => v.default !== undefined).map(([k, v]) => [k, v.default]));
     assert.deepEqual(defaults('wecrawl_scrape'), { formats: ['markdown'], only_main_content: true, render: 'auto', mobile: false, max_length: 40000, start_index: 0, max_passages: 8,
-      links: 'inline', shield: true, max_age: 3600, use_profile: false, with_me: false, full_page: false, fallback: 'archive', timeout: 30000 });
+      links: 'inline', shield: true, max_age: 3600, use_profile: false, sign_in: false, private: false, with_me: false, full_page: false, listen: false, fallback: 'archive', timeout: 30000 });
   });
 
   it('offers scroll_until_stable and its max_steps in actions', () => {

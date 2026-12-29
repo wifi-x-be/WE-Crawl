@@ -44,7 +44,9 @@ const headOf = (text) => text.split('\n\n---\n\n')[0].split('\n').filter((line) 
 const bodyOf = (text) => text.slice(text.indexOf('\n\n---\n\n') + 7);
 const count = (number) => number.toLocaleString('en-US');
 // Scores only rank the passages of one answer: their values are not part of what is promised.
-const unscored = (passages) => passages.map(({ score, ...rest }) => rest);
+const unscored = (passages) => passages.map(({ score, proof, ...rest }) => rest);
+// The link that shows a passage on the page (see proof.test.js) stands under the line that says where the passage is.
+const seen = (p) => { assert.ok(p.proof.startsWith(`${site.base}/long.html#:~:text=`), p.proof); return `See it on the page: ${p.proof}\n`; };
 
 describe('a long page read from the top', () => {
   it('is given whole by the library, and in a first part to an AI client, with the way to get the rest', async () => {
@@ -216,12 +218,12 @@ describe('the passages that answer a question', () => {
     const answer = fact('Wi-Fi channels');
     assert.deepEqual(unscored(data.passages), [{ rank: 1, heading: `${GUIDE} > Wi-Fi channels`, start_index: whole.indexOf(answer), text: answer }]);
     assert.equal(data.query, QUESTION);
-    assert.equal(data.markdown, `[Passage 1, under "${GUIDE} > Wi-Fi channels", at start_index ${whole.indexOf(answer)}]\n\n${answer}`);
+    assert.equal(data.markdown, `[Passage 1, under "${GUIDE} > Wi-Fi channels", at start_index ${whole.indexOf(answer)}]\n${seen(data.passages[0])}\n${answer}`);
     assert.equal(data.total_length, whole.length);
     assert.equal(data.truncated, undefined);
     assert.equal(data.outline, undefined);
     assert.equal(headOf(text).at(-1), `Focus: 1 passage matching "${QUESTION}", ${answer.length} of the ${count(whole.length)} characters of the page. ` +
-      'To read on from a passage, call again without query, with its start_index.');
+      'To read on from a passage, call again without query, with its start_index. When you quote one, give its "See it on the page" link: it opens the page at that sentence, highlighted.');
     assert.equal(bodyOf(text), data.markdown);
     assert.ok(text.length < whole.length / 60, `${text.length} characters for a page of ${whole.length}`);
   });
@@ -246,7 +248,7 @@ describe('the passages that answer a question', () => {
     assert.ok(data.passages[0].score > data.passages[1].score && data.passages[1].score > 0);
     assert.ok(data.passages[0].text.startsWith(`## Printer sharing\n\n${fact('Printer sharing')}\n\n`));
     assert.equal(data.passages[1].text, fact('Guest network'));
-    assert.equal(data.markdown, data.passages.map((p) => `[Passage ${p.rank}, under "${p.heading}", at start_index ${p.start_index}]\n\n${p.text}`).join('\n\n---\n\n'));
+    assert.equal(data.markdown, data.passages.map((p) => `[Passage ${p.rank}, under "${p.heading}", at start_index ${p.start_index}]\n${seen(p)}\n${p.text}`).join('\n\n---\n\n'));
     const shown = data.passages[0].text.length + data.passages[1].text.length;
     assert.ok(headOf(text).at(-1).startsWith(`Focus: 2 passages matching "printer", ${count(shown)} of the ${count(whole.length)} characters of the page. `));
   });
@@ -280,7 +282,7 @@ describe('the passages that answer a question', () => {
   it('gives passages as plain text when the "text" format is asked', async () => {
     const page = await read({ query: QUESTION, formats: ['text'] });
     assert.equal(page.markdown, undefined);
-    assert.equal(page.text, `[Passage 1, under "${GUIDE} > Wi-Fi channels", at start_index ${whole.indexOf(fact('Wi-Fi channels'))}]\n\n${fact('Wi-Fi channels')}`);
+    assert.equal(page.text, `[Passage 1, under "${GUIDE} > Wi-Fi channels", at start_index ${whole.indexOf(fact('Wi-Fi channels'))}]\n${seen(page.passages[0])}\n${fact('Wi-Fi channels')}`);
   });
 
   it('gives the outline when nothing answers, never the whole page', async () => {

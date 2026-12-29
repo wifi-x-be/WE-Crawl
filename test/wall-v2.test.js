@@ -28,6 +28,13 @@ describe('a page with a very large head', () => {
     assert.equal(wallOf(CHECK), 'Cloudflare');
   });
 
+  it('the checks that ask in other words are checks, so that a person can be asked', () => {
+    const says = (title, words) => wallOf(`<!doctype html><html><head><title>${title}</title></head><body><p>${words}</p></body></html>`);
+    assert.equal(says('Vercel Security Checkpoint', 'We\'re verifying your browser'), 'Vercel');
+    for (const words of ['Let\'s confirm you are human', 'Verifying you are human. This may take a few seconds.', '\u70b9\u51fb\u9a8c\u8bc1']) assert.notEqual(says('', words), '', words);
+    assert.equal(wallOf(`<html><head><title>How sites confirm you are human</title></head><body><main><p>${ARTICLE}</p></main></body></html>`), '');
+  });
+
   it('a page that says "you have been blocked" is a refusal, even copied by a person without its title', () => {
     const copied = '<h1>Sorry, you have been blocked</h1><h2>You are unable to access example.org</h2><p>This website is using a security service to protect itself from online attacks.</p>';
     assert.notEqual(wallOf(`<html><head></head><body>${copied}</body></html>`), '');

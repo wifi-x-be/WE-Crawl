@@ -29,6 +29,11 @@ const BY_LANGUAGE = {
 };
 
 const decoders = new Map();
+/** The older alphabets this build of Node.js cannot read (the Node.js of Alpine comes without them). */
+export function missingAlphabets(known = (label) => { try { return !!new TextDecoder(label); } catch { return false; } }) {
+  return [['gb18030', 'Chinese'], ['big5', 'Chinese (Taiwan)'], ['shift_jis', 'Japanese'], ['euc-kr', 'Korean']].filter(([label]) => !known(label)).map(([, name]) => name);
+}
+
 /** A TextDecoder for a label, or null when this build of Node does not know it (small-ICU builds). */
 function decoderFor(label, fatal = false) {
   const key = label + (fatal ? '!' : '');

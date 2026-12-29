@@ -20,7 +20,7 @@ const bare = (host) => host.toLowerCase().replace(/^www\./, '');
 
 // Files that are never a readable page (PDF stays: WECRAWL reads those).
 const ASSET = new RegExp('\\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|css|js|mjs|map|json|xml|rss|atom|zip|gz|tgz|bz2|tar|rar|7z|' +
-  'mp3|mp4|m4a|m4v|avi|mov|wmv|webm|ogg|wav|flac|woff2?|ttf|otf|eot|exe|msi|dmg|pkg|deb|rpm|apk|iso|bin|doc|xls|ppt|csv|epub)$', 'i');
+  'mp3|mp4|m4a|m4v|avi|mov|wmv|webm|ogg|wav|flac|woff2?|ttf|otf|eot|exe|msi|dmg|pkg|deb|rpm|apk|iso|bin|csv)$', 'i');
 const TRACKING = /^(?:utm_[a-z]+|fbclid|gclid|msclkid|mc_cid|mc_eid|igshid|yclid|_hsenc|_hsmi|ref_src)$/i;
 
 /** A redirect that would take a crawl out of its scope: stopped before the hop is asked for, then counted, never reported as a failure. */

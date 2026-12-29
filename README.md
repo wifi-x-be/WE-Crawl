@@ -28,6 +28,8 @@ by <img src="assets/wifix-logo.png" alt="WIFI·X" height="20"> **WIFI·X** &nbsp
 
 ## What you get
 
+Free, on your computer, with no account and no key: one tool that reads web pages, and also gives you the words of a video with their minute, the picture at that minute, podcast episodes, and the text in scans. Not every site allows it; when one refuses, the answer says so.
+
 You run the line above. You get the page's outline, with the size of each section, and a receipt:
 
 ```text
@@ -77,7 +79,7 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 | Sets aside traps hidden for your AI, on every page | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 | A receipt with every page: date and fingerprint of the text | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 | The outline first, then only the section you need | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
-| What is said in a video, in several languages, with the minute | <img src="assets/plus.svg" alt="+" width="20"> |  | <img src="assets/minus.svg" alt="−" width="20"> |
+| What is said in a video, in its own language, with the minute | <img src="assets/plus.svg" alt="+" width="20"> |  | <img src="assets/minus.svg" alt="−" width="20"> |
 | Reads part of the dark web: the `.onion` page you give it (off by default) | <img src="assets/plus.svg" alt="+" width="20"> |  |  |
 | Follows `robots.txt` by default when crawling | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/plus.svg" alt="+" width="20"> | <img src="assets/minus.svg" alt="−" width="20"> |
 
@@ -116,7 +118,27 @@ wecrawl search "fiber network" --source tv      # words spoken on television, wi
 wecrawl search "radio repair" --source videos
 ```
 
-YouTube (needs a browser on your machine), Dailymotion, TED, TikTok, PeerTube sites, and any page whose player carries its subtitles. A video without subtitles is not listened to: WE-CRAWL says so.
+YouTube (needs a browser on your machine), Dailymotion, TED, TikTok, Facebook, Arte, the Internet Archive, Wistia, PeerTube sites, and any page whose player carries its subtitles. For an Instagram, X, Rumble, Pinterest, Loom or Twitch link you get the card the site publishes (author, title, text), and the answer says what is missing. Without subtitles, the answer says so.
+
+Want to see it? Name the moment, or words that are said there:
+
+```bash
+wecrawl scrape https://www.ted.com/talks/sir_ken_robinson_do_schools_kill_creativity --at 2:00
+wecrawl scrape https://www.ted.com/talks/sir_ken_robinson_do_schools_kill_creativity --at overview
+```
+
+The picture is what the player shows at that moment (`at` for an assistant, which receives it as an image). A protected video is refused, and YouTube asks some connections to sign in first.
+
+A podcast is read the same way: description, chapters, and the transcript when the podcast publishes one.
+
+**No transcript? It can listen.** Ask for it, and the words of the sound are written down on your computer, with their minute. The sound is sent to nobody, and erased afterwards.
+
+```bash
+wecrawl listen                                   # once: fetches the free engine (about 425 MB), after your yes
+wecrawl scrape "<podcast episode, sound file or page with a player>" --listen
+```
+
+It works with podcast episodes, sound and video files, PeerTube, the Internet Archive and the player of an ordinary page, in 25 European languages. Some words, names above all, come out wrong: the answer says so. YouTube, Facebook, TikTok and the like do not allow their sound to be taken: there you get the subtitles, the text of the page and the pictures. Seen working on Windows; not tried yet on a Mac or on Linux. The engine is [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT) with the model [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), in the [smaller form made by ggml-org](https://huggingface.co/ggml-org/parakeet-GGUF).
 
 ### Outline first
 
@@ -136,6 +158,8 @@ Give a question with `--query`. Instead of the whole page you get the passages t
 ```bash
 wecrawl scrape https://en.wikipedia.org/wiki/Web_scraping --query "legal issues in the United States"
 ```
+
+**The proof, in one click.** Each passage comes with a link that opens the page at the sentence that answers, highlighted by your browser. Your AI quotes something? Click, and check that the page says it. It works on ordinary web pages, in the browsers that know this kind of link (Chrome, Edge, Safari, Firefox); not on PDF files or archived copies.
 
 ### Hidden text, set aside
 
@@ -196,6 +220,16 @@ With `--json`, the same receipt comes as data (shortened here):
 
 ---
 
+## New in 2.6
+
+- **The proof, in one click.** With `--query`, each passage carries a link that opens the page at the sentence, highlighted: see [above](#the-passages-that-answer).
+- **The picture of a video, at the moment you name**, and podcasts written down on your computer when they have no transcript: see [above](#what-is-said-in-a-video).
+- **The text in pictures and scanned PDF files**, read on your computer.
+- **Social networks.** Bluesky and Mastodon without an account, the others with your own, in a window where you sign in yourself: see [below](#social-networks).
+- **"I am not a robot"? You are asked, and you tick the box.** WE-CRAWL then reads the page. It never solves the check for you.
+- **E-books.** An EPUB file is read chapter by chapter, in reading order.
+- **Old Word, Excel and PowerPoint files.** `.doc`, `.xls` and `.ppt` files, from Office 97 to 2003, come out as Markdown like the recent ones.
+
 ## New in 2.5
 
 - **A page of the dark web.** One `.onion` address you give, read as text through Tor. Off by default: see [below](#a-page-of-the-dark-web).
@@ -204,7 +238,7 @@ With `--json`, the same receipt comes as data (shortened here):
 
 - **Videos.** What is said in them, with the minute, from their subtitles: see [above](#what-is-said-in-a-video).
 - **Television and radio.** `--source tv` and `--source radio` search the words spoken on air, kept by the Internet Archive.
-- **Social networks, as far as they allow.** Facebook pages and Telegram channels are read through the window these networks offer to other sites. Instagram, Threads and X mostly show a sign-in page: WE-CRAWL says so instead of handing it to you as content.
+- **Social networks, as far as they allow.** Facebook pages and Telegram channels are read through the window these networks offer to other sites. Bluesky and Mastodon are read without an account. The others mostly show a sign-in page: WE-CRAWL says so, and can read it [with your own account](#social-networks).
 - **A server for assistants.** `wecrawl serve --public` answers MCP at an address: see [below](#a-server-for-online-assistants).
 - **One click, and many more AIs.** An extension for VS Code and the editors made from it, a one-click bundle for Claude Desktop, and nine more programs in `wecrawl setup`: see [your AI](#connect-your-ai-agent).
 - **Changed: `robots.txt` and a single page.** A page you ask for by its address is now read even when a site keeps crawlers out in general. The receipt says so. Crawls, maps, lists and searches follow the rules as before, and `WECRAWL_ROBOTS=strict` brings the old behaviour back.
@@ -219,6 +253,7 @@ With `--json`, the same receipt comes as data (shortened here):
 ## New in 2.2
 
 - **A page that refuses robots? You open it.** With `--with-me` (or `with_me` for an agent), a refused page opens in your own everyday browser. You pass the check if there is one, select all and copy (Ctrl+A, Ctrl+C), and WE-CRAWL reads what you copied. Nothing is automated, nothing is disguised, no CAPTCHA is solved for you. It only reads a copy made after it asked, from the site it asked for, and never keeps it in the cache. The receipt says `person`.
+- **"I am not a robot"? You are asked, and you tick the box.** WE-CRAWL puts the question to you each time a site shows its check, in the assistants that can show a question; the others are told to ask you. On your yes (or with `--sign-in`), a window opens on the page. You answer the check yourself, WE-CRAWL reads the page as it opened there, and the window closes. Your answer is kept on your computer for as long as the site accepts it. WE-CRAWL never solves the check for you and gives its name to the site, which may still refuse.
 - **More of the page's own text.** The standfirst, photo captions, second sections, product cards and booking forms that used to be left beside the main text are now read with it, and text blocks of site builders are no longer mistaken for consent boxes.
 - **A second public library.** When the Internet Archive has no usable copy, WE-CRAWL looks in Common Crawl, which publishes a dated copy of a large part of the web about once a month. Free, no account, nothing to set up. The result names the library and the day.
 - **Dated copies more often.** The Internet Archive leaves some connections unanswered and slows down whoever asks for much: WE-CRAWL now asks it half as many questions, hangs up and calls again, and leaves it alone for a minute when it stays silent. A copy is always marked with its date.
@@ -270,7 +305,9 @@ Your AI agent gets six tools over MCP. The command line covers five of them.
 | `wecrawl_scrape` with `changes` | What changed on a page since the last look. | `wecrawl watch <url> --every 2h` |
 | `wecrawl_extract` | Pull out the fields you name, as JSON. | `wecrawl extract <url> --field title=h1 --field link=a.more@href` |
 
-PDF, Word, Excel, PowerPoint and OpenDocument files are read too. `wecrawl --help` lists every option.
+PDF, Word, Excel, PowerPoint (old and recent), OpenDocument and e-book (EPUB) files are read too. `wecrawl --help` lists every option.
+
+**Pictures and scans.** The address of a picture, or of a PDF made of scanned pages, gives the text that is in the image. It is read on your computer, with [Tesseract](https://tesseract-ocr.github.io/) if it is installed, or with the text reader of Windows. The answer says that it was read from a picture: a letter or a figure can be wrong. Handwriting is not read. Only for a page you ask for by its address, not in a crawl.
 
 ---
 
@@ -287,7 +324,7 @@ WE-CRAWL works with any AI that speaks MCP, the common plug of AI programs. Find
 | **Claude Code** | Type `/plugin marketplace add wifi-x-be/WE-Crawl`, then `/plugin install we-crawl@wifi-x` |
 | **Kiro**, as a power | Powers panel, *Add Custom Power*, *Import power from GitHub*, with the address `https://github.com/wifi-x-be/WE-Crawl/tree/main/editors/kiro` |
 | **Other editors**: Visual Studio, Zed, JetBrains (Junie) | `wecrawl setup` |
-| **In the terminal**: Claude Code, Codex, Copilot CLI, Qwen Code, Kimi Code, Cline, Devin, Warp | `wecrawl setup` |
+| **In the terminal**: Claude Code, Codex, Copilot CLI, Qwen Code, opencode, Kimi Code, Cline, Devin, Warp | `wecrawl setup` |
 | **Other programs on your computer**: LM Studio, Goose, Jan, AnythingLLM, LibreChat, OpenCode, Roo Code, Mistral Vibe | The entry below, in their MCP settings (some write it in their own way) |
 | **Online assistants**: ChatGPT, Claude on the web, Mistral Le Chat, Perplexity, Grok, Copilot Studio, Manus, HuggingChat | By address: [a server for online assistants](#a-server-for-online-assistants) |
 | **Automation**: n8n, Zapier, Dify | By address, the same way |
@@ -397,8 +434,15 @@ Settings are environment variables. The common ones:
 | `WECRAWL_HOME` | Where WE-CRAWL keeps its files (default `~/.wecrawl`). |
 | `WECRAWL_PROXY` | Send everything through this HTTP proxy. |
 | `WECRAWL_PERSON_WAIT` | How long `--with-me` waits for your copy, in seconds (default 120). |
+| `WECRAWL_SIGN_IN_WAIT` | How long `--sign-in` waits for you to sign in, in seconds (default 300). |
+| `WECRAWL_SPEAK` | Language of the questions and windows shown to you: `en`, `fr` or `nl` (default: the language of your computer). |
 | `WECRAWL_BATCH_WAIT` | When a public library lends its copies slowly, how long a batch comes back for them at the end, in seconds (default 60, 0 for not at all). For a long list, 240 opens more pages. |
 | `WECRAWL_TOR=on` | Read a [`.onion` page](#a-page-of-the-dark-web) through the Tor program open on this computer (off by default). |
+| `WECRAWL_OCR=off` | Do not read the text in pictures and scanned PDF files. |
+| `WECRAWL_OCR_PAGES` | How many scanned pages of a PDF are read at most (default 20, up to 200). |
+| `WECRAWL_LISTEN_MINUTES` | How much of a sound `--listen` writes down at most, in minutes (default 60, up to 300). |
+| `WECRAWL_SPEECH_DIR` | Where the engine of `wecrawl listen` is kept (default `~/.wecrawl/speech`). |
+| `WECRAWL_LIVE=off` | No animated card under the calls, in the assistants that can show one. |
 | `WECRAWL_COUNT=off` | Do not take part in the [count of users and pages](#the-count-of-users-and-pages). |
 | `WECRAWL_SEARXNG_URL` | Use your own SearXNG instance for web search. |
 | `WECRAWL_ALLOWED_HOSTS` | Read only these sites, for example `docs.python.org, *.github.com`. |
@@ -410,7 +454,34 @@ Settings are environment variables. The common ones:
 
 `wecrawl cache clear` empties the cache.
 
-### A page of the dark web
+### Social networks
+
+Two doors, depending on the network.
+
+**Open networks: nothing to do.** Bluesky and Mastodon publish an entrance for programs. WE-CRAWL reads profiles, posts with their replies, hashtags and searches there, without an account. Whoever asked not to be shown to people without an account is left out, and the page says how many.
+
+```bash
+wecrawl scrape https://bsky.app/profile/bsky.app
+wecrawl search "fiber" --source social
+```
+
+**Networks behind a sign-in: with your own account.** With `--sign-in` (or `sign_in` for an agent), a window opens, you sign in yourself, it closes, and WE-CRAWL reads the page you asked for. LinkedIn, X, Facebook, Instagram, Threads, TikTok, Reddit, or any site with an account.
+
+```bash
+wecrawl connect        # one small window: connect the networks you want, leave the others
+wecrawl scrape "linkedin: network engineer Brussels" --sign-in
+wecrawl scrape https://www.linkedin.com/company/example --sign-in --private
+```
+
+- **Your password stays with you.** You type it on the site itself. WE-CRAWL never asks for it and never sees it.
+- **Once is enough.** The window closes by itself once you are signed in; if it stays open, close it. You then stay signed in for as long as the site allows: each site decides. `wecrawl logout linkedin` erases the session from this computer, `wecrawl logout all` erases them all.
+- **To look something up, not to copy a network.** One page at a time, never a crawl or a list, with a pause between two pages of one network: 10 seconds on X, TikTok and Reddit, 15 on Facebook and Threads, 20 on LinkedIn and Instagram. These figures are our own choice.
+- **Your account, your decision.** The rules of these networks forbid automated reading. They may restrict or suspend an account, even one that reads little. The window says so before you sign in.
+- **What you read may be private.** It is never kept in the cache. Do not publish it or build lists of people with it without the right to do so.
+
+**Private.** `--private` (or `private`) leaves no trace on this computer: no cache, no archive. With `--sign-in`, the session is erased once the page is read. As with the private window of a browser, the site itself still sees you.
+
+## A page of the dark web
 
 Addresses that end in `.onion` only open through [Tor](https://www.torproject.org/download/). WE-CRAWL can read one, if you switch it on:
 
@@ -426,7 +497,7 @@ Addresses that end in `.onion` only open through [Tor](https://www.torproject.or
 
 We would like to know whether WE-CRAWL is used, and how much. From version 2.3 it counts two things: the people who used it at least once, and the pages it read.
 
-- **How.** By downloading a tiny file from this repository's releases, where GitHub shows how often each file was downloaded: `first-use.txt` once per installation, then at most once a day `pages-<n>.txt`, where `n` is a rounded number of pages (1, 2, 4, 8 and so on). GitHub sees that download as it sees any other, IP address included. We see only the totals.
+- **How.** By downloading a tiny file from this repository's releases, where GitHub shows how often each file was downloaded: `first-use.txt` once per installation, then `pages-<n>.txt`, where `n` is a rounded number of pages (1, 2, 4, 8 and so on), once a day, and a few times more on a day when many pages are read. GitHub sees that download as it sees any other, IP address included. We see only the totals.
 - **What is never sent.** The addresses you read, your searches, the content, or any identifier.
 - **Switch it off** with `WECRAWL_COUNT=off` or `DO_NOT_TRACK=1`. It is already off in automatic tests (`CI`) and when `WECRAWL_ALLOWED_HOSTS` is set.
 

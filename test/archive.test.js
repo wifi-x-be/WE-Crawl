@@ -264,6 +264,26 @@ describe('a copy from the archive', () => {
     }
   });
 
+  it('when the last copy is empty or a check, the one before it is given, with its own date', async () => {
+    const [older, old] = ['20210101000000', '20220202000000'];
+    for (const body of ['<html><body></body></html>', '<html><head><title>Just a moment...</title></head><body><p>Verify you are human</p></body></html>']) {
+      const table = { cdx: { [ADDRESS]: [[older, ADDRESS, 'text/html'], [old, ADDRESS, 'text/html'], [TS, ADDRESS, 'text/html']] },
+        copies: { [`${TS}/${ADDRESS}`]: body, [`${old}/${ADDRESS}`]: COPY, [`${older}/${ADDRESS}`]: COPY } };
+      await withDouble(table, async (site) => {
+        const gap = LIMITS.gap;
+        LIMITS.gap = 0;
+        try {
+          for (let k = 0; k < 2; k++) {
+            const out = await archiveFallback(ADDRESS, OPTS(), { error: err('http_error', 404) });
+            assert.equal(out.receipt.archive.captured_at, '2022-02-02T00:00:00Z');
+          }
+          assert.equal(asked(site).filter((h) => h.startsWith(`/web/${old}`)).length, 1, 'looked up once');
+          assert.ok(!asked(site).some((h) => h.startsWith(`/web/${older}`)), 'no more copies than needed');
+        } finally { LIMITS.gap = gap; }
+      });
+    }
+  });
+
   it('a plain text capture is served', async () => {
     const body = 'This is the kept text of an old notice. It says that the office opens at nine every morning.';
     await withDouble({ cdx: { [ADDRESS]: [[TS, ADDRESS, 'text/plain']] }, copies: { [`${TS}/${ADDRESS}`]: { type: 'text/plain; charset=utf-8', body } } }, async () => {

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 WIFI-X
 // WECRAWL - office documents: Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and OpenDocument (.odt, .ods, .odp)
-// turned into Markdown. They are all ZIP archives of XML files: both are read here, with no dependency.
+// and e-books (.epub) turned into Markdown. They are all ZIP archives of XML files: both are read here, with no dependency.
 import zlib from 'node:zlib';
-import { decodeEntities } from './html.js';
+import { decodeEntities, parseHTML, findAll, find, remove } from './html.js';
+import { toMarkdown } from './markdown.js';
+import { normalizeTree } from './normalize.js';
+import { shieldTree } from './shield.js';
 import { WecrawlError } from './errors.js';
 
 const PART_MAX = 100 * 1024 * 1024; // one file of the archive, unpacked
 const TOTAL_MAX = 250 * 1024 * 1024; // everything read from one document
 const NODES_MAX = 4_000_000;
-const CELLS_MAX = 400_000; // table slots written for one document
-const TEXT_MAX = 20 * 1024 * 1024;
+export const CELLS_MAX = 400_000; // table slots written for one document
+export const TEXT_MAX = 20 * 1024 * 1024;
 
 const refuse = (message) => new WecrawlError('unsupported_content', message);
 
@@ -181,7 +184,7 @@ const targetOf = (rels, type) => { for (const r of rels.values()) if (r.type ===
 // ---------------------------------------------------------------------------------------------
 
 /** Runs of text with their emphasis, as Markdown. */
-function inline(runs) {
+export function inline(runs) {
   const merged = [];
   for (const r of runs) {
     if (!r.text) continue;
@@ -199,11 +202,11 @@ function inline(runs) {
   }).join('').replace(/[ \t\u00a0]{2,}/g, ' ').replace(/ *\n */g, '\n').trim();
 }
 
-const safeLink = (href) => (/^(?:https?|mailto|tel):/i.test(href || '') ? href : '');
+export const safeLink = (href) => (/^(?:https?|mailto|tel):/i.test(href || '') ? href : '');
 const cellText = (s) => s.trim().replace(/\\?\|/g, '\\|').replace(/\s*\n+\s*/g, '<br>');
 
 /** Rows of cells as a table; rows and columns with nothing in them are left out. */
-function table(rows) {
+export function table(rows) {
   const columns = new Set();
   for (const r of rows) r.forEach((c, i) => { if (c && c.trim()) columns.add(i); });
   const used = [...columns].sort((a, b) => a - b);
@@ -215,7 +218,7 @@ function table(rows) {
 }
 
 /** Blocks joined with a blank line, items of one list with a single line break. */
-function joinBlocks(blocks) {
+export function joinBlocks(blocks) {
   const out = [];
   let list = false;
   for (const b of blocks) {
@@ -227,13 +230,13 @@ function joinBlocks(blocks) {
   return out.join('');
 }
 
-function listItem(text, level, marker = '-') {
+export function listItem(text, level, marker = '-') {
   const pad = '  '.repeat(Math.min(Math.max(level, 0), 8));
   return { list: true, text: `${pad}${marker} ${text.replace(/\n/g, `\n${pad}  `)}` };
 }
 
 /** Blocks flattened into the text of one table cell. */
-const flat = (blocks) => blocks.map((b) => b.text).filter(Boolean).join('\n').replace(/^#{1,6} /gm, '').replace(/^\|(?: --- \|)+\n?/gm, '');
+export const flat = (blocks) => blocks.map((b) => b.text).filter(Boolean).join('\n').replace(/^#{1,6} /gm, '').replace(/^\|(?: --- \|)+\n?/gm, '');
 
 // ---------------------------------------------------------------------------------------------
 // Word
@@ -416,7 +419,7 @@ const TIME_FORMATS = new Set([18, 19, 20, 21, 32, 33, 34, 35, 45, 46, 47, 55, 56
 const isDateFormat = (id) => (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47) || (id >= 50 && id <= 58);
 
 /** 'date', 'time', 'percent' or '' for a number format of the workbook. */
-function formatOf(id, code) {
+export function formatOf(id, code) {
   if (code === undefined) return isDateFormat(id) ? (TIME_FORMATS.has(id) ? 'time' : 'date') : id === 9 || id === 10 ? 'percent' : '';
   const bare = code.split(';')[0].replace(/"[^"]*"|\\.|_.|\*./g, '').replace(/\[(?!(?:h+|m+|s+)\])[^\]]*\]/gi, '');
   if (/general/i.test(bare)) return '';
@@ -426,7 +429,7 @@ function formatOf(id, code) {
   return bare.includes('%') ? 'percent' : '';
 }
 
-function serialDate(v, kind, date1904) {
+export function serialDate(v, kind, date1904) {
   if (!(v >= 0)) return String(v);
   const two = (x) => String(x).padStart(2, '0');
   if (kind === 'time') {
@@ -712,6 +715,61 @@ function readOpenDocument(zip, type) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// EPUB: the chapters of the book are web pages, listed in reading order by its package file.
+// ---------------------------------------------------------------------------------------------
+
+const VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
+const unescapePath = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+/** The package file of an e-book; '' when the archive is not one. */
+function bookPackage(zip) {
+  if (!zip.has('META-INF/container.xml')) return '';
+  const files = all(parseXml(zip.text('META-INF/container.xml')), 'rootfile').filter((r) => r.attrs['full-path']);
+  const file = files.find((r) => /oebps-package/i.test(r.attrs['media-type'] || '')) || (/epub/i.test(zip.text('mimetype')) ? files[0] : null);
+  return file ? resolvePart('', unescapePath(file.attrs['full-path'])) : '';
+}
+
+function readBook(zip, part) {
+  const warnings = [];
+  const book = parseXml(zip.text(part));
+  const dir = part.slice(0, part.lastIndexOf('/') + 1);
+  const full = (from, href) => resolvePart(from, unescapePath(String(href || '').split('#')[0]));
+  const items = new Map();
+  for (const i of all(all(book, 'manifest')[0], 'item')) items.set(i.attrs.id, { file: full(dir, i.attrs.href), type: i.attrs['media-type'] || '', properties: i.attrs.properties || '' });
+  const isPage = (i) => i && /html|dtbook/i.test(i.type || '') && !/(?:^|\s)nav(?:\s|$)/.test(i.properties);
+  let chapters = all(all(book, 'spine')[0], 'itemref').map((r) => items.get(r.attrs.idref)).filter(isPage);
+  if (!chapters.length) chapters = [...items.values()].filter(isPage);
+  // Fonts are often scrambled in books anybody may read; scrambled chapters mean a book locked by its shop.
+  const locked = new Set(all(parseXml(zip.text('META-INF/encryption.xml')), 'CipherReference').map((c) => full('', c.attrs.URI)));
+  if (chapters.some((c) => locked.has(c.file))) throw refuse('This e-book is locked by the shop that sold it (DRM); WECRAWL does not read those.');
+  const out = [];
+  const found = [];
+  const seen = new Set();
+  let missing = 0;
+  let length = 0;
+  for (const { file } of chapters) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!zip.has(file)) { missing++; continue; }
+    // XHTML closes empty elements in the tag itself (<a id="p12"/>), which HTML would leave open.
+    const page = zip.text(file).replace(/<([a-z][\w:-]*)((?:\s+[^\s=<>"'/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*\/>/gi, (whole, tag, attrs) => (VOID.test(tag) ? whole : `<${tag}${attrs}></${tag}>`));
+    const tree = parseHTML(page);
+    normalizeTree(tree);
+    found.push(...shieldTree(tree));
+    // An address inside the book leads nowhere outside it, and its pictures are not on the web.
+    for (const a of findAll(tree, (n) => n.tag === 'a' && !/^(?:https?|mailto):/i.test(n.attrs.href || ''))) delete a.attrs.href;
+    for (const img of findAll(tree, (n) => n.tag === 'img' && !/^https?:/i.test(n.attrs.src || ''))) remove(img);
+    const text = toMarkdown(find(tree, (n) => n.tag === 'body') || tree);
+    if (!text) continue;
+    out.push(text);
+    length += text.length;
+    if (length > TEXT_MAX) break;
+  }
+  if (missing) warnings.push(`${missing} chapter(s) listed by this e-book are not in the file.`);
+  return { text: out.join('\n\n'), warnings, found };
+}
+
+// ---------------------------------------------------------------------------------------------
 
 const TYPES = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -720,12 +778,14 @@ const TYPES = {
   odt: 'application/vnd.oasis.opendocument.text',
   ods: 'application/vnd.oasis.opendocument.spreadsheet',
   odp: 'application/vnd.oasis.opendocument.presentation',
+  epub: 'application/epub+zip',
 };
 
 /**
  * The text of an office document as Markdown, or null when the archive is something else.
  * @param {Buffer} buffer
- * @returns {{ type: string, contentType: string, text: string, title: string, author: string, warnings: string[] } | null}
+ * @returns {{ type: string, contentType: string, text: string, title: string, author: string, warnings: string[], found?: object[] } | null}
+ *   found: what an e-book hid from its readers and that reads like orders to an AI, already taken out.
  */
 export function officeToMarkdown(buffer) {
   const zip = new Zip(buffer);
@@ -740,12 +800,13 @@ export function officeToMarkdown(buffer) {
     else if (/^ppt\/.*\.xml$/i.test(part)) type = 'pptx';
     else if (/^xl\/.*\.bin$/i.test(part)) throw refuse('This workbook is in the binary Excel format (.xlsb), which WECRAWL does not read.');
   }
+  if (!type) { part = bookPackage(zip); if (part) type = 'epub'; }
   if (!type) return null;
-  const read = { docx: readWord, xlsx: readExcel, pptx: readPowerPoint }[type];
-  const { text: whole, warnings } = read ? read(zip, part) : readOpenDocument(zip, type);
+  const read = { docx: readWord, xlsx: readExcel, pptx: readPowerPoint, epub: readBook }[type];
+  const { text: whole, warnings, found } = read ? read(zip, part) : readOpenDocument(zip, type);
   if (whole.length > TEXT_MAX) warnings.push('This document is very long: its end was left out (size limit).');
   if (!whole.trim()) warnings.push('This document has no readable text: its content may be pictures.');
-  const props = parseXml(zip.text(mime ? 'meta.xml' : 'docProps/core.xml'));
+  const props = parseXml(zip.text(type === 'epub' ? part : mime ? 'meta.xml' : 'docProps/core.xml'));
   const prop = (name) => rawText(all(props, name)[0]).replace(/\s+/g, ' ').trim();
-  return { type, contentType: TYPES[type], text: whole.slice(0, TEXT_MAX), title: prop('title'), author: prop('creator'), warnings };
+  return { type, contentType: TYPES[type], text: whole.slice(0, TEXT_MAX), title: prop('title'), author: prop('creator'), warnings, ...(found && found.length ? { found } : {}) };
 }

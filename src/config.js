@@ -12,7 +12,7 @@ const int = (name, fallback) => {
 };
 
 // Bumped by hand, once per release, together with package.json (the quiet-harbour rule).
-export const VERSION = '2.5.0';
+export const VERSION = '2.6.0';
 
 /** Home of everything WECRAWL keeps on disk (cache, optional signed-in browser profile). */
 export function homeDir() {
@@ -40,14 +40,23 @@ export const config = {
   get cacheTtl() { return int('WECRAWL_CACHE_TTL', 3600); },
   get timeout() { return int('WECRAWL_TIMEOUT', 30000); },
   get maxBytes() { return int('WECRAWL_MAX_BYTES', 15 * 1024 * 1024); },
+  /** Reading the text of pictures and scanned PDF files (see ocr.js), and how many pages of one file at most. */
+  get ocr() { return !/^(0|false|no|off|none)$/i.test((env.WECRAWL_OCR || '').trim()); },
+  get ocrPages() { return Math.min(200, Math.max(1, int('WECRAWL_OCR_PAGES', 20))); },
+  /** Writing down what is said in a sound (see speech.js): how many minutes of one sound at most. */
+  get listenMinutes() { return Math.min(300, Math.max(1, int('WECRAWL_LISTEN_MINUTES', 60))); },
   get browserPath() { return env.WECRAWL_BROWSER_PATH || ''; },
   get userAgent() { return env.WECRAWL_USER_AGENT || ''; },
   get searxngUrl() { return (env.WECRAWL_SEARXNG_URL || env.SEARXNG_URL || '').replace(/\/+$/, ''); },
   get braveKey() { return env.WECRAWL_BRAVE_API_KEY || env.BRAVE_API_KEY || ''; },
   get apiKey() { return env.WECRAWL_API_KEY || ''; },
   get language() { return env.WECRAWL_LANGUAGE || 'en-US,en;q=0.9'; },
+  /** The language WECRAWL speaks to the person in (en, fr, nl): WECRAWL_SPEAK, or the one of this computer. */
+  get speak() { return (env.WECRAWL_SPEAK || env.LC_ALL || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || 'en').trim().slice(0, 2).toLowerCase(); },
   /** How long a window opened by with_me waits for the person, in seconds. */
   get personWait() { return Math.max(5, int('WECRAWL_PERSON_WAIT', 120)); },
+  /** How long sign_in waits for the person to sign in and close the window, in seconds. */
+  get signInWait() { return Math.max(5, int('WECRAWL_SIGN_IN_WAIT', 300)); },
   /** How long a batch may come back at the end for the copies a library could not lend at once, in seconds (0: not at all). */
   get batchWait() { return int('WECRAWL_BATCH_WAIT', 60); },
   /** An HTTP proxy for everything WECRAWL fetches ("http://host:port", or "none" to ignore HTTP_PROXY and friends). */

@@ -6,6 +6,7 @@
 const vscode = require('vscode');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const live = require('./live.js');
 
 const HOME = 'https://github.com/wifi-x-be/WE-Crawl';
 const PROGRAM = path.join(__dirname, 'server', 'bin', 'wecrawl.js');
@@ -97,6 +98,7 @@ function activate(context) {
     vscode.commands.registerCommand('wecrawl.read', (url) => read(context, url)),
     vscode.commands.registerCommand('wecrawl.search', (query) => find(context, query)),
   );
+  live.start(context);
   question(context);
   return { door };
 }

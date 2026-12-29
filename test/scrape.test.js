@@ -251,8 +251,8 @@ describe('addresses that are not web pages', () => {
     assert.equal(page.title, 'Caf\u{e9}');
   });
 
-  it('refuses an image, and says what it is', async () => {
-    await refused(read('/photo.png'), 'unsupported_content', /photo\.png is an image\/png file \(1 KB\), not something WECRAWL can read as text\./);
+  it('refuses an image when reading pictures is off, and says what it is', async () => {
+    await withEnv({ WECRAWL_OCR: 'off' }, () => refused(read('/photo.png'), 'unsupported_content', /photo\.png is an image\/png file \(1 KB\), not something WECRAWL can read as text\./));
   });
 });
 
@@ -356,7 +356,7 @@ describe('what WECRAWL refuses to do', () => {
     const missing = await refused(scrape(long, { render: 'never' }), 'http_error');
     assert.equal(missing.message, `${long.slice(0, 200)}... answered HTTP 404 Not Found. Check the address.`);
     const photo = `${site.base}/photo.png?v=${'y'.repeat(300)}`;
-    const image = await refused(scrape(photo, { render: 'never' }), 'unsupported_content');
+    const image = await withEnv({ WECRAWL_OCR: 'off' }, () => refused(scrape(photo, { render: 'never' }), 'unsupported_content'));
     assert.equal(image.message, `${photo.slice(0, 200)}... is an image/png file (1 KB), not something WECRAWL can read as text.`);
     // 200 characters exactly: shown whole
     const whole = `${site.base}/nowhere?q=`.padEnd(200, 'z');

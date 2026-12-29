@@ -12,6 +12,7 @@ import { config } from './config.js';
 import { WecrawlError, describeError } from './errors.js';
 import { decodeEntities } from './html.js';
 import { readsLikeOrders } from './shield.js';
+import { membersOnly } from './social.js';
 
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 /** Text of a snippet: tags removed, entities decoded, blanks folded. */
@@ -401,10 +402,37 @@ const youtube = {
   },
 };
 
-/** Names that stand for several sources. */
-const GROUPS = { video: ['youtube', 'subtitles', 'peertube'], videos: ['youtube', 'subtitles', 'peertube'], said: ['tv', 'radio', 'youtube', 'subtitles'] };
+const bluesky = {
+  name: 'bluesky', kind: 'post',
+  // The search of public posts that Bluesky publishes for programs; its robots.txt invites them. Checked 2026-12-28.
+  async search(q, o) {
+    const data = await fetchJson(`https://api.bsky.app/xrpc/app.bsky.feed.searchPosts?q=${enc(q)}&limit=${Math.min(50, o.limit * 2)}&sort=top${o.language ? `&lang=${enc(o.language.slice(0, 2))}` : ''}`);
+    return ((data || {}).posts || []).filter((p) => p && p.author && p.record && !membersOnly(p.author)).slice(0, o.limit).map((p) => ({
+      title: `${p.author.displayName || p.author.handle} (@${p.author.handle})`, url: `https://bsky.app/profile/${p.author.handle}/post/${String(p.uri).split('/').pop()}`,
+      snippet: cut(clean(p.record.text), 300), date: isoDate(p.record.createdAt), extra: { likes: p.likeCount, replies: p.replyCount },
+    }));
+  },
+};
 
-export const SOURCES = Object.fromEntries([wikipedia, wikidata, arxiv, openalex, crossref, github, npm, pypi, hn, marginalia, tv, radio, subtitles, youtube, peertube].map((s) => [s.name, s]));
+const mastodon = {
+  name: 'mastodon', kind: 'post',
+  // Without an account Mastodon finds posts by their hashtag only: the words of the query, joined. Checked 2026-12-28.
+  async search(q, o) {
+    const tag = clean(q).replace(/[^\p{L}\p{N}_]+/gu, '');
+    if (!tag || tag.length > 60) return [];
+    const data = await fetchJson(`https://mastodon.social/api/v1/timelines/tag/${enc(tag)}?limit=40`);
+    // Whoever asked not to be found by search engines is not found here either.
+    return (Array.isArray(data) ? data : []).filter((s) => s && s.account && s.visibility === 'public' && s.account.indexable !== false && !s.account.noindex).slice(0, o.limit).map((s) => ({
+      title: `${s.account.display_name || s.account.acct} (@${s.account.acct})`, url: web(s.url || s.uri), snippet: cut(plainText(String(s.content || '').replace(/<\/?(?:span|a)\b[^>]*>/gi, '')), 300), date: isoDate(s.created_at),
+      extra: { likes: s.favourites_count, replies: s.replies_count },
+    }));
+  },
+};
+
+/** Names that stand for several sources. */
+const GROUPS = { video: ['youtube', 'subtitles', 'peertube'], videos: ['youtube', 'subtitles', 'peertube'], said: ['tv', 'radio', 'youtube', 'subtitles'], social: ['bluesky', 'mastodon'] };
+
+export const SOURCES = Object.fromEntries([wikipedia, wikidata, arxiv, openalex, crossref, github, npm, pypi, hn, marginalia, tv, radio, subtitles, youtube, peertube, bluesky, mastodon].map((s) => [s.name, s]));
 export const SOURCE_NAMES = Object.keys(SOURCES);
 
 // ---------------------------------------------------------------------------------------------

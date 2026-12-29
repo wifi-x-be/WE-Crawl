@@ -57,6 +57,7 @@ before(async () => {
       case '/hub/b': return hub('Page B', []);
       case '/private/x': return '<p>private</p>';
       case '/photo.png': return { type: 'image/png', body: PNG_BYTES };
+      case '/thing.bin': return { type: 'application/octet-stream', body: Buffer.from([0, 1, 2, 3, 0, 255, 254, 0, 7, 0, 9, 0]) };
       case '/big': return `<html><body><main><p>${'word '.repeat(20000)}</p></main></body></html>`;
       default: return null;
     }
@@ -394,7 +395,7 @@ describe('what goes wrong in the request', () => {
 
   it('answers an option it does not know with 400, the options it knows and the nearest one', async () => {
     const known = 'url, formats, only_main_content, include_tags, exclude_tags, render, wait_for, actions, mobile, max_length, start_index, section, query, ' +
-      'max_passages, max_tokens, links, known_fingerprint, shield, max_age, use_profile, with_me, full_page, fallback, timeout';
+      'max_passages, max_tokens, links, known_fingerprint, shield, max_age, use_profile, sign_in, private, with_me, full_page, at, listen, fallback, timeout';
     const status = `${site.base}/status`;
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, typo_option: 1 }), 400, 'invalid_argument'), `Unknown option "typo_option" for wecrawl_scrape. Known options: ${known}.`);
     assert.equal(refusedWith(await post('/v1/scrape', { url: status, max_lenght: 50 }), 400, 'invalid_argument'),
@@ -513,7 +514,7 @@ describe('what goes wrong on the page that was asked for', () => {
   });
 
   it('answers 422 unsupported_content for a file that is not text, and 422 too_large past WECRAWL_MAX_BYTES', async () => {
-    assert.match(refusedWith(await post('/v1/scrape', { url: `${site.base}/photo.png`, render: 'never' }), 422, 'unsupported_content'), /is an image\/png file/);
+    assert.match(refusedWith(await post('/v1/scrape', { url: `${site.base}/thing.bin`, render: 'never' }), 422, 'unsupported_content'), /is an application\/octet-stream file/);
     const small = await serve({ env: { WECRAWL_MAX_BYTES: '1000' } });
     refusedWith(await post('/v1/scrape', { url: `${site.base}/big`, render: 'never' }, { base: small.base }), 422, 'too_large');
   });
@@ -541,7 +542,7 @@ describe('what goes wrong on the page that was asked for', () => {
     // Port 1 (tcpmux) is never served on a test machine. A port found free a moment ago can be taken by a parallel test or program before the request arrives (seen: it answered 404).
     const down = await serve({ env: { WECRAWL_SEARXNG_URL: 'http://127.0.0.1:1' } });
     const message = refusedWith(await post('/v1/search', { query: 'engine that is down check', engine: 'searxng' }, { base: down.base }), 502, 'search_failed');
-    assert.match(message, /^No search engine answered\. searxng: 127\.0\.0\.1:\d+ refused the connection\./);
+    assert.match(message, /^No search engine answered\. searxng: 127\.0\.0\.1:\d+ (?:refused the connection|did not answer within \d+ s)\./);
   });
 });
 

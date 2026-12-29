@@ -53,6 +53,22 @@ describe('MCP over HTTP', () => {
     assert.equal((await ask(open, rpc('subscriptions/listen', { _meta }))).json.error.code, -32601);
   });
 
+  it('says it in the HTTP status too, to the clients of the newer protocol only', async () => {
+    const version = 'io.modelcontextprotocol/protocolVersion';
+    const _meta = { [version]: '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+    const headers = { 'mcp-protocol-version': '2026-07-28' };
+    const of = async (message, h = headers) => { const r = await ask(own, message, { headers: h }); return [r.status, r.json.error && r.json.error.code]; };
+    assert.deepEqual(await of(rpc('tools/list', { _meta })), [200, undefined]);
+    assert.deepEqual(await of(rpc('ping', { _meta })), [404, -32601]);
+    assert.deepEqual(await of(rpc('nothing/here', { _meta })), [404, -32601]);
+    assert.deepEqual(await of(rpc('subscriptions/listen', { _meta })), [404, -32601]);
+    assert.deepEqual(await of(rpc('server/discover')), [400, -32602]);
+    assert.deepEqual(await of(rpc('tools/list', { _meta: { [version]: '2026-07-28' } })), [400, -32602]);
+    assert.deepEqual(await of(rpc('tools/list', { _meta }), { 'mcp-protocol-version': '2025-11-25' }), [400, -32020]);
+    assert.deepEqual(await of(rpc('tools/list', { _meta }), {}), [200, undefined], 'a client that forgets the header is served');
+    for (const old of [{}, { 'mcp-protocol-version': '2025-06-18' }]) assert.deepEqual(await of(rpc('nothing/here'), old), [200, -32601]);
+  });
+
   it('reads a page', async () => {
     await withEnv({ WECRAWL_ALLOW_PRIVATE: '1' }, async () => {
       for (const server of [own, open]) {
@@ -96,7 +112,7 @@ describe('a server open to everybody', () => {
     const { tools } = (await ask(open, rpc('tools/list'))).json.result;
     for (const t of tools) {
       assert.equal(t.annotations.readOnlyHint, true, t.name);
-      for (const p of ['actions', 'use_profile', 'with_me', 'max_age', 'timeout']) assert.ok(!(p in t.inputSchema.properties), `${t.name}.${p}`);
+      for (const p of ['actions', 'use_profile', 'sign_in', 'private', 'with_me', 'max_age', 'timeout']) assert.ok(!(p in t.inputSchema.properties), `${t.name}.${p}`);
     }
     const by = Object.fromEntries(tools.map((t) => [t.name, t.inputSchema.properties]));
     assert.equal(by.wecrawl_crawl.max_pages.maximum, 10);
@@ -108,7 +124,7 @@ describe('a server open to everybody', () => {
 
   it('refuses those options and the larger numbers when they are sent all the same', async () => {
     const url = 'https://example.com/';
-    for (const [name, args] of [['wecrawl_scrape', { url, actions: [{ type: 'click', selector: 'a' }] }], ['wecrawl_scrape', { url, use_profile: true }],
+    for (const [name, args] of [['wecrawl_scrape', { url, actions: [{ type: 'click', selector: 'a' }] }], ['wecrawl_scrape', { url, use_profile: true }], ['wecrawl_scrape', { url, sign_in: true }],
       ['wecrawl_scrape', { url, formats: ['changes'] }], ['wecrawl_crawl', { url, max_pages: 11 }], ['wecrawl_crawl', { url, include: ['(a+)+$'] }],
       ['wecrawl_crawl', { url, concurrency: 50 }], ['wecrawl_batch_scrape', { urls: Array(9).fill(url) }]]) {
       const r = await ask(open, tool(name, args));

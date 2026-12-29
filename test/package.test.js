@@ -401,7 +401,7 @@ describe('the licence and the test folder', () => {
   });
 
   it('keeps only test files, the runner, the shared helpers and the shared pages in test/', () => {
-    const odd = fs.readdirSync(path.join(ROOT, 'test')).filter((name) => !/\.test\.js$/.test(name) && !['helpers.js', 'fixtures.js', 'run.js'].includes(name));
+    const odd = fs.readdirSync(path.join(ROOT, 'test')).filter((name) => !/\.test\.js$/.test(name) && !['helpers.js', 'fixtures.js', 'drawn.js', 'run.js'].includes(name));
     assert.deepEqual(odd, []);
   });
 

@@ -11,11 +11,15 @@ import { serveMcp } from '../src/mcp.js';
 import { portNumber, serveHttp } from '../src/server.js';
 import { closeBrowsers, browserInfo, findBrowser, openLoginWindow } from '../src/browser.js';
 import { clearCache } from '../src/cache.js';
+import { missingAlphabets } from '../src/charset.js';
 import { describeError, WecrawlError } from '../src/errors.js';
 import { config, VERSION } from '../src/config.js';
+import { ocrEngine } from '../src/ocr.js';
+import { installSpeech, speechEngine, speechPlan } from '../src/speech.js';
 import { proxyInUse } from '../src/net.js';
 import { setupCommand } from '../src/setup.js';
 import { count, counting } from '../src/counter.js';
+import { connectNetworks, networkSearch, noteSignedIn, signedInSites, signInDone, signOut } from '../src/signin.js';
 
 const HELP = `WECRAWL ${VERSION} - the web, readable by your AI. Free, local, by WIFI-X.
 
@@ -30,6 +34,9 @@ Usage
   wecrawl mcp                         start the MCP server (for any MCP client: VS Code, Cursor...)
   wecrawl serve [--port 3777]         start the local HTTP API (and MCP over HTTP, on /mcp)
   wecrawl login <url>                 sign in to a site once, in WECRAWL's own browser profile
+  wecrawl connect                     choose the social networks WE-Crawl may read with your account
+  wecrawl logout <site>               erase that session from this computer ("logout all" for every site)
+  wecrawl listen                      set up what writes down the words of a sound (free, about 425 MB; asks first)
   wecrawl doctor                      check that everything works on this machine
   wecrawl setup [program...]          add WECRAWL to the AI programs on this computer (shows first, then asks)
   wecrawl tools [--openai|--input-schema]  print the tool definitions as JSON
@@ -52,12 +59,21 @@ scrape
   --wait-for <x>       CSS selector, or milliseconds, to wait for before reading
   --mobile             ask for the mobile version
   --screenshot <file>  also save a PNG of the page (--full-page for the whole page)
+  --at <moments>       a video: its picture at 1:56:02 (or 1:00,2:30), at words said in it, or "overview";
+                       saved as video-1-56-02.jpg here, or under the name given with --screenshot
+  --listen             a podcast episode, a sound file, a video without subtitles: write down what is said in it, on this
+                       computer ("wecrawl listen" sets that up, once)
   --max-length <n>     characters to return (default: everything)
   --max-tokens <n>     token budget for the text (at least 100); says how to read on
   --links <style>      inline (default) | refs (numbered list at the end) | none (link text only)
   --start-index <n>    start at this character of the page text, to read a long page in several parts
   --timeout <ms>       time limit for the page, in milliseconds (default 30000)
   --profile            use the signed-in profile made with "wecrawl login"
+  --private            leave no trace on this computer: no cache, no archive; with --sign-in, the session is erased after
+                       the read (the site itself still sees you)
+  --sign-in            read it with your own account: a window opens, you sign in, it closes, and the page is read
+                       ("linkedin: words" as the address searches there; also x, facebook, instagram, threads, tiktok, reddit)
+                       (LinkedIn, X, Facebook, Instagram...: their rules forbid automated reading; it is your account)
   --with-me            if the site refuses: open the page in your own browser, and read it once you copy it
   --include-tag <css>  keep only the parts that match (repeatable)
   --exclude-tag <css>  remove the parts that match (repeatable)
@@ -78,7 +94,7 @@ search
   --limit <n>  --engine <auto|duckduckgo|bing|startpage|searxng|brave>
   --country <be>  --language <fr>  --time <day|week|month|year>  --site <example.com>
   --source <auto|web|arxiv,github,...>  structured sources: wikipedia wikidata arxiv openalex crossref github npm pypi hn marginalia
-                       tv radio (what was said on air) subtitles youtube peertube; or a group: videos, said
+                       tv radio (what was said on air) subtitles youtube peertube; posts: bluesky mastodon; or a group: videos, said, social
   --read <n>           also read the top n results: the passages that match the query
   --whole              with --read: the beginning of each page instead of the matching passages
 
@@ -122,7 +138,7 @@ setup
   It shows what it is about to write and asks before writing; a copy of every file is kept next to it first.
   wecrawl setup cursor gemini   only these, also when they were not found (claude-desktop, claude-code, cursor,
                        copilot (VS Code), gemini, codex, devin, cline, kiro,
-                       junie (JetBrains), antigravity, warp, qwen, kimi, zed, visual-studio)
+                       junie (JetBrains), antigravity, warp, qwen, opencode, kimi, zed, visual-studio)
   --dry-run            show what would be written, and stop there
   --yes                write without asking (needed when there is no terminal to ask in)
   --remove             take the entry out again
@@ -132,8 +148,8 @@ setup
 Settings are environment variables (WECRAWL_BROWSER_PATH, WECRAWL_CACHE_TTL, WECRAWL_SEARXNG_URL...):
 see the README. Home page: https://github.com/wifi-x-be/WE-Crawl`;
 
-const BOOLEAN = new Set(['public', 'json', 'fresh', 'full', 'mobile', 'profile', 'with-me', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
-  'outline', 'hidden-text', 'no-shield', 'no-archive', 'whole', 'log', 'resume', 'exit-code', 'dry-run', 'yes', 'remove', 'local', 'force']);
+const BOOLEAN = new Set(['public', 'json', 'fresh', 'full', 'mobile', 'profile', 'sign-in', 'private', 'with-me', 'full-page', 'subdomains', 'openai', 'input-schema', 'help', 'version',
+  'outline', 'hidden-text', 'no-shield', 'no-archive', 'whole', 'log', 'resume', 'exit-code', 'dry-run', 'yes', 'remove', 'local', 'force', 'listen']);
 const REPEATABLE = new Set(['include', 'exclude', 'field', 'section', 'include-tag', 'exclude-tag']);
 
 function parseArgs(argv) {
@@ -188,14 +204,36 @@ function write(flags, text) {
 }
 
 /** with_me: what the person has to do, said where they are looking. */
-function tellPerson({ step, url, why, keys, seconds }) {
+function tellPerson({ step, check, url, why, keys, seconds }) {
+  if (check) {
+    process.stderr.write(`A window opens on ${new URL(url).hostname}, which wants to see a person.\nAnswer its check there: the window closes by itself (or close it), then the page is read (waiting ${seconds} s).\n`);
+    return;
+  }
+  if (step === 'sign_in') {
+    process.stderr.write(`A window opens to sign in to ${new URL(url).hostname}.\nSign in there: it closes by itself (or close it), then the page is read (waiting ${seconds} s).${why ? `\nYour account, your decision. ${why}.` : ''}\n`);
+    return;
+  }
   process.stderr.write(step === 'open'
     ? `This site refuses programs, so the page opens in your own browser:\n  ${url}\nWhen you see it, click on the page, then ${keys.join(' and ')}. WECRAWL reads your copy (waiting ${seconds} s).\n`
     : `Not yet: ${why}. On the page itself: ${keys.join(' and ')}.\n`);
 }
 
+async function agrees(question) {
+  const { createInterface } = await import('node:readline/promises');
+  const ask = createInterface({ input: process.stdin, output: process.stderr });
+  try { return /^\s*(?:y|o|j|s)/i.test(await ask.question(question)); } finally { ask.close(); }
+}
+
 async function run(name, args, flags) {
-  const { data, text } = await callTool(name, drop(args), { onWait: tellPerson });
+  if (args.url) args = { ...args, url: networkSearch(args.url) || args.url }; // "linkedin: words"
+  let got;
+  let refused = null;
+  try { got = await callTool(name, drop(args), { onWait: tellPerson }); } catch (e) { if (!e.signIn) throw e; refused = e; }
+  // Somebody is at the keyboard, and the page is kept for members: they are asked, once.
+  if ((refused || got.data.sign_in) && process.stdin.isTTY && process.stderr.isTTY && !flags.json && await agrees(`${new URL(/^https?:/i.test(args.url) ? args.url : `https://${args.url}`).hostname} ${refused && refused.check ? 'wants to see a person first. Open a window and answer its check yourself?' : 'keeps this page for people who are signed in. Sign in now?'} [y/N] `)) {
+    got = await callTool(name, drop({ ...args, sign_in: true }), { onWait: tellPerson });
+  } else if (refused) throw refused;
+  const { data, text } = got;
   write(flags, flags.json ? JSON.stringify(data, null, 2) : text);
   return data;
 }
@@ -212,6 +250,12 @@ async function doctor() {
   else {
     try { const info = await browserInfo(); line(true, 'Browser', `${info.product} (${exe})`); } catch (e) { bad++; line(false, 'Browser', describeError(e).message); }
   }
+  const unread = missingAlphabets();
+  if (unread.length) line(false, 'Alphabets', `this Node.js cannot read older pages in ${unread.join(', ')}. On Alpine: apk add icu-data-full`);
+  // Optional: a computer without it is not a computer with a problem.
+  const sight = await ocrEngine();
+  line(true, 'Text in pictures and scans', config.ocr ? `${sight.available ? '' : 'not read: '}${sight.message}` : 'switched off (WECRAWL_OCR=off)');
+  line(true, 'Words of a sound', speechEngine().message);
   try {
     fs.mkdirSync(config.cacheDir, { recursive: true });
     fs.accessSync(config.cacheDir, fs.constants.W_OK);
@@ -267,12 +311,45 @@ async function main() {
       if (target !== 'clear') throw new WecrawlError('invalid_argument', 'Usage: wecrawl cache clear');
       process.stdout.write(`Removed ${await clearCache()} cached file(s) from ${config.cacheDir}\n`);
       return 0;
+    case 'listen': {
+      const plan = speechPlan();
+      if (plan.missing) { process.stdout.write(`${plan.missing}\n`); return 1; }
+      if (!plan.files.length) { process.stdout.write(`Ready: ${speechEngine().message}\nUse it with: wecrawl scrape <address> --listen\n`); return 0; }
+      const mb = (n) => `${Math.round(n / 1e6)} MB`;
+      process.stdout.write(`This writes down what is said in a podcast or a sound file, on this computer: the sound is sent to nobody.\nIt needs, once:\n${plan.files.map((f) => `  ${f.what} (${mb(f.size)}, ${f.from}, licence ${f.licence})`).join('\n')}\nTo be kept in ${plan.folder} (delete that folder to remove it).\n`);
+      if (!flags.yes) {
+        if (!process.stdin.isTTY) { process.stdout.write('Nothing was fetched. Run it in a terminal, or add --yes.\n'); return 1; }
+        if (!await agrees(`Fetch ${mb(plan.bytes)} now? (y/n) `)) { process.stdout.write('Nothing was fetched.\n'); return 1; }
+      }
+      let told = 0;
+      await installSpeech(plan, { onBytes: (f, n) => {
+        const now = Math.floor((n / f.size) * 10);
+        if (now !== told) { told = now; if (now) process.stderr.write(`  ${f.name}: ${now * 10} %\n`); }
+      } });
+      process.stdout.write('Ready. Use it with: wecrawl scrape <address> --listen\n');
+      return 0;
+    }
+    case 'connect': {
+      const names = await connectNetworks({ onWait: () => process.stderr.write('A small window opens: connect the networks you want, leave the others, then Done.\n') });
+      process.stdout.write(names.length ? `Connected: ${names.join(', ')}\n` : 'No network is connected.\n');
+      return 0;
+    }
     case 'login': {
       if (!target) throw new WecrawlError('invalid_argument', 'Usage: wecrawl login <url>');
       const url = /^https?:\/\//i.test(target) ? target : `https://${target}`;
-      process.stderr.write(`A browser window opens on ${url}.\nSign in, then close the window. That session stays in ${config.profileDir}\nand is used only when you ask for it (--profile, or use_profile: true).\n`);
-      await openLoginWindow(url);
+      process.stderr.write(`A browser window opens on ${url}.\nSign in: the window closes by itself, or close it when you are done. That session stays in ${config.profileDir}\nand is used only when you ask for it (--profile, or use_profile: true).\n`);
+      if (await openLoginWindow(url, '', signInDone(url))) noteSignedIn(url);
       process.stderr.write('Done. The session is saved.\n');
+      return 0;
+    }
+    case 'logout': {
+      if (!target) {
+        const sites = Object.entries(signedInSites()).map(([name, day]) => `  ${name} (since ${new Date(day).toISOString().slice(0, 10)})`);
+        process.stdout.write(`${sites.length ? `Signed in with WECRAWL:\n${sites.join('\n')}\n` : ''}Usage: wecrawl logout <site>, or wecrawl logout all\n`);
+        return 0;
+      }
+      const gone = await signOut(target);
+      process.stdout.write(gone.length ? `Erased from this computer: ${gone.join(', ')}\n` : 'Nothing to erase: no session is kept there.\n');
       return 0;
     }
     case 'scrape': {
@@ -281,7 +358,7 @@ async function main() {
       const formats = list(flags.format) || (flags.outline ? [] : ['markdown']);
       if (flags.outline && !formats.includes('outline')) formats.push('outline');
       if (flags['hidden-text'] && !formats.includes('hidden_text')) formats.push('hidden_text');
-      if (flags.screenshot && !formats.includes('screenshot')) formats.push('screenshot');
+      if (flags.screenshot && flags.at === undefined && !formats.includes('screenshot')) formats.push('screenshot');
       const wait = flags['wait-for'];
       const data = await run('wecrawl_scrape', {
         url: target, formats, only_main_content: flags.full ? false : undefined, render: flags.render,
@@ -292,9 +369,14 @@ async function main() {
         section: flags.section, query: flags.query, max_passages: num(flags.passages, 'passages'), known_fingerprint: flags.known,
         shield: flags['no-shield'] ? false : undefined,
         fallback: flags['no-archive'] ? 'none' : undefined,
-        use_profile: flags.profile || undefined, with_me: flags['with-me'] || undefined, full_page: flags['full-page'] || undefined, timeout: num(flags.timeout, 'timeout'),
+        use_profile: flags.profile || undefined, sign_in: flags['sign-in'] || undefined, private: flags.private || undefined, with_me: flags['with-me'] || undefined, full_page: flags['full-page'] || undefined, at: flags.at, listen: flags.listen || undefined, timeout: num(flags.timeout, 'timeout'),
         max_age: maxAge(flags),
       }, flags);
+      (data.pictures || []).forEach((p, i) => {
+        const name = typeof flags.screenshot === 'string' ? flags.screenshot.replace(/(\.jpe?g)?$/i, `${i ? `-${i + 1}` : ''}.jpg`) : `video-${p.at.replace(/:/g, '-')}.jpg`;
+        fs.writeFileSync(name, Buffer.from(p.data, 'base64'));
+        process.stderr.write(`Picture at ${p.at} saved to ${path.resolve(name)}\n`);
+      });
       if (flags.screenshot && data.screenshot) {
         fs.writeFileSync(flags.screenshot, Buffer.from(data.screenshot.data, 'base64'));
         process.stderr.write(`Screenshot saved to ${path.resolve(flags.screenshot)}\n`);

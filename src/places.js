@@ -10,12 +10,12 @@ import { decodeEntities } from './html.js';
 import { findBrowser, renderPage } from './browser.js';
 
 /** Limits, in ms and characters (an object so that a test can change them). */
-export const PLACES = { timeout: 20000, paragraph: 45, longest: 700, tracks: 2 };
+export const PLACES = { timeout: 20000, paragraph: 45, longest: 700, tracks: 2, rewrite: (address) => address };
 
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
-const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
-const day = (v) => { const t = typeof v === 'number' ? v * 1000 : Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : ''; };
+export const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+export const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
+export const day = (v) => { const t = typeof v === 'number' ? v * 1000 : Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : ''; };
 
 // ---------------------------------------------------------------------------------------------
 // Subtitles
@@ -82,33 +82,41 @@ export function transcriptHtml(cues, { linkAt = null, chapters = [] } = {}) {
 
 const NOTHING_SAID = 'This video offers no subtitles: what is said in it was not read. Only what is written about it is here.';
 
+/** A text of several lines or thousands of letters, in paragraphs that end with a sentence when they can. */
+export const paragraphs = (s) => (String(s).match(/[\s\S]{1,600}(?:[.!?\u2026]["'\u201d\u00bb)]?(?=\s|$)|$)|[\s\S]{1,600}/g) || []).map(flat).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join('');
+
 /** A video as a page: what is written about it, then what is said in it. */
-function videoPage(v) {
+export function videoPage(v) {
   const facts = [v.author && `By ${v.author}`, v.date && `Published ${v.date}`, v.seconds && `Length ${clock(v.seconds)}`, v.views && `${v.views}`, v.language && `Subtitles: ${v.language}`].filter(Boolean);
   const cues = v.cues || [];
+  const words = cues.length ? '' : flat(v.said); // a transcript without its minutes
   const about = String(v.description || '').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
   const body = `<!doctype html><html><head><title>${esc(v.title)}</title>${v.author ? `<meta name="author" content="${esc(v.author)}">` : ''}</head><body><main><h1>${esc(v.title)}</h1>` +
-    `<p>${esc(facts.join(' \u00b7 '))}</p>${about ? `<h2>Description</h2>${about}` : ''}${cues.length ? transcriptHtml(cues, v) : ''}</main></body></html>`;
-  return {
+    `<p>${esc(facts.join(' \u00b7 '))}</p>${about ? `<h2>Description</h2>${about}` : ''}${cues.length ? transcriptHtml(cues, v) : words ? `<h2>Transcript</h2>${paragraphs(v.said)}` : ''}</main></body></html>`;
+  const page = {
     url: v.url, status: 200, contentType: 'text/html', kind: 'html', body, whole: true, rendered: !!v.browser, ...(v.browser ? { browser: v.browser } : {}),
-    warnings: [...(v.warnings || []), ...(cues.length ? [] : [v.why || NOTHING_SAID])],
-    video: { site: v.site, ...(v.seconds ? { duration_seconds: Math.round(v.seconds) } : {}), transcript: cues.length > 0, ...(v.language ? { language: v.language } : {}), ...(v.chapters && v.chapters.length ? { chapters: v.chapters.length } : {}) },
+    warnings: [...(v.warnings || []), ...(cues.length || words ? [] : [v.why || NOTHING_SAID])],
+    video: { site: v.site, ...(v.seconds ? { duration_seconds: Math.round(v.seconds) } : {}), transcript: cues.length > 0 || !!words, ...(v.language ? { language: v.language } : {}), ...(v.chapters && v.chapters.length ? { chapters: v.chapters.length } : {}) },
+    ...(v.sound && v.sound.url && !cues.length && !words ? { sound: v.sound } : {}), // for whoever asks to listen to it (speech.js)
     fetch: { at: Date.now(), bytes: Buffer.byteLength(body) },
   };
+  // For whoever looks at one moment of it (moment.js): there, but neither listed nor kept in the cache.
+  for (const [name, value] of Object.entries({ cues, title: v.title, author: v.author })) Object.defineProperty(page, name, { value });
+  return page;
 }
 
-async function get(address, o) {
-  const u = normalizeUrl(address);
+export async function get(address, o) {
+  const u = normalizeUrl(PLACES.rewrite(address));
   await assertRobotsAllowed(u, { direct: o.direct });
   const res = await httpGet(u, { timeout: Math.min(PLACES.timeout, o.timeout || PLACES.timeout), onRedirect: (next) => assertRobotsAllowed(next, { direct: o.direct }) });
   if (res.status !== 200) return null;
   return { text: res.text(), url: res.url };
 }
 
-const cuesAt = async (address, o) => { try { const got = await get(address, o); return got ? parseSubtitles(got.text) : []; } catch { return []; } };
+export const cuesAt = async (address, o) => { try { const got = await get(address, o); return got ? parseSubtitles(got.text) : []; } catch { return []; } };
 
 /** Of several subtitle files, the one in the language of the video, else English, else the first. */
-function bestTrack(tracks, language) {
+export function bestTrack(tracks, language) {
   const is = (t, l) => l && String(t.language || '').toLowerCase().startsWith(l);
   return tracks.find((t) => is(t, String(language || '').slice(0, 2).toLowerCase())) || tracks.find((t) => is(t, 'en')) || tracks[0];
 }
@@ -273,9 +281,13 @@ async function peertube(u, o) {
   const track = bestTrack(tracks, (v.language || {}).id);
   const chapters = json(((await get(`${api}/chapters`, o).catch(() => null)) || {}).text || '');
   const url = `${u.origin}/w/${v.shortUUID || v.uuid}`;
+  // The lightest file of the video, when its author lets it be downloaded: enough to listen to it.
+  const files = v.downloadEnabled ? [...(v.files || []), ...(v.streamingPlaylists || []).flatMap((p) => p.files || [])].filter((f) => f.size > 0 && f.hasAudio !== false && /^https?:/.test(f.fileDownloadUrl || f.fileUrl || '')) : [];
+  const light = files.sort((a, b) => a.size - b.size)[0];
   return videoPage({ site: 'PeerTube', url, title: v.name, author: (v.channel || {}).displayName || (v.account || {}).displayName, date: day(v.originallyPublishedAt || v.publishedAt), seconds: v.duration,
     views: v.views ? `${v.views} views` : '', description: (whole && whole.description) || v.description, language: track && track.label, cues: track ? await cuesAt(track.url, o) : [],
-    chapters: ((chapters && chapters.chapters) || []).map((c) => ({ start: c.timecode, title: c.title })), linkAt: (s) => `${url}?start=${s}s` });
+    chapters: ((chapters && chapters.chapters) || []).map((c) => ({ start: c.timecode, title: c.title })), linkAt: (s) => `${url}?start=${s}s`,
+    sound: light && { url: light.fileDownloadUrl || light.fileUrl, language: (v.language || {}).id, link: `${url}?start=` } });
 }
 
 /** Subtitles that an ordinary page gives with its player (<track kind="subtitles">), as HTML to add to the page, or ''. */

@@ -49,6 +49,14 @@ test('a person is counted once, and every page is added', () => withEnv(on, asyn
   assert.equal(waiting(), 1);
 }));
 
+test('somebody who reads a lot in one day is counted the same day, in a few downloads', () => withEnv(on, async () => {
+  fresh();
+  for (let k = 0; k < 500; k++) { pageRead(); await count(true); }
+  assert.deepEqual(names(), ['first-use.txt', 'pages-1.txt', 'pages-16.txt', 'pages-16.txt', 'pages-32.txt', 'pages-64.txt', 'pages-128.txt']);
+  const told = names().slice(1).reduce((sum, n) => sum + Number(/\d+/.exec(n)[0]), 0);
+  assert.equal(told + waiting(), 500, 'not one page lost');
+}));
+
 test('nothing is lost when GitHub does not answer', () => withEnv(on, async () => {
   fresh();
   answer = 503;

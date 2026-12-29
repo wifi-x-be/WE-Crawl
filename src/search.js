@@ -4,7 +4,7 @@
 // browser would, one query at a time, and falls back from one engine to the next. A SearXNG
 // instance or a Brave Search API key can be plugged in for guaranteed service.
 import { parseHTML, select, selectOne, attr, hasClass, textOf } from './html.js';
-import { httpGet } from './net.js';
+import { httpGet, assertHostAllowed } from './net.js';
 import { renderPage, findBrowser } from './browser.js';
 import { cacheGet, cacheSet } from './cache.js';
 import { batchScrape } from './scrape.js';
@@ -244,6 +244,8 @@ async function loadResultPage(name, engine, q, o, page) {
     }
   }
   if (!findBrowser()) {
+    // A site that is not on the list stays unread with a browser too: say that, and not "install a browser".
+    if (!httpProblem) assertHostAllowed(new URL((engine.browserUrl || engine.url)(q, o, page)).hostname);
     throw httpProblem || new WecrawlError('no_browser', `${engine.label} only answers a real browser, and no Chrome/Edge/Brave/Chromium was found.`);
   }
   return inBrowser(engine, (engine.browserUrl || engine.url)(q, o, page), o);

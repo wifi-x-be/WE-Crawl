@@ -1,7 +1,7 @@
 // Pages that do not say how they are encoded, or say it wrongly: the text must still come out right.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeHtmlBytes } from '../src/charset.js';
+import { decodeHtmlBytes, missingAlphabets } from '../src/charset.js';
 
 const hex = (s) => Buffer.from(s.replace(/\s+/g, ''), 'hex');
 /** <html lang=..><body><p>\u2026</p> repeated 40 times, no charset declared anywhere. */
@@ -99,5 +99,13 @@ describe('charset: declared charsets are honoured', () => {
   });
   it('returns an empty string for an empty body', () => {
     assert.equal(decodeHtmlBytes(Buffer.alloc(0), 'text/html'), '');
+  });
+});
+
+describe('charset: a Node.js that came without the older Asian alphabets', () => {
+  it('names the ones it cannot read, and nothing when it reads them all', () => {
+    assert.deepEqual(missingAlphabets(() => true), []);
+    assert.deepEqual(missingAlphabets((label) => label !== 'shift_jis'), ['Japanese']);
+    assert.deepEqual(missingAlphabets(() => false), ['Chinese', 'Chinese (Taiwan)', 'Japanese', 'Korean']);
   });
 });

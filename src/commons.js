@@ -18,7 +18,7 @@ export const COMMONS = { whole: 45000, call: 15000, list: 3 * 24 * 3600 * 1000, 
 
 const PROBE = 4096; // longer than nearly every line of the list of blocks
 const REDIAL = { after: 5000, times: 2 };
-const READABLE = /html|pdf|text\/plain|json|officedocument|opendocument/i;
+const READABLE = /html|pdf|text\/plain|json|officedocument|opendocument|epub|msword|ms-excel|ms-powerpoint/i;
 const TRACKING = /^(?:utm_[a-z]+|fbclid|gclid|gbraid|wbraid|msclkid|srsltid|mc_cid|mc_eid|igshid|yclid|_hsenc|_hsmi|ref_src)$/i;
 
 const doubleUrl = () => String(process.env.WECRAWL_COMMONS_URL || '').trim().replace(/\/+$/, '');

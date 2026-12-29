@@ -25,6 +25,9 @@ before(async () => {
       case '/wall-js': return page();
       case '/shell': return `<!doctype html><html><head><title>App</title></head><body><div id="root"></div><script src="/shell.js"></script></body></html>`;
       case '/thin-plain': return '<!doctype html><html><head><title>Plain</title></head><body><main><h1>Plain</h1><p>Just a few plain words, no script at all.</p></main></body></html>';
+      case '/taken':
+        return { status: 302, headers: { location: req.headers['sec-fetch-mode'] ? `http://localhost:${url.port || req.socket.localPort}/parked` : '/taken' }, body: '' };
+      case '/parked': return '<!doctype html><html><head><title>Bonus</title></head><body><main><h1>Play now</h1><p>Two hundred free spins for every new player who signs up today, and more every week.</p></main></body></html>';
       case '/loop':
         if (req.headers['sec-fetch-mode']) return `<!doctype html><html><head><title>Loop</title></head><body><main><h1>Behind the loop</h1><p>${'The browser got through the redirects. '.repeat(10)}</p></main></body></html>`;
         return { status: 302, headers: { location: '/loop' }, body: '' };
@@ -179,6 +182,10 @@ describe('a redirect loop', { skip: !INSTALLED && NO_BROWSER }, () => {
     assert.equal(r.rendered, true);
     assert.match(r.markdown, /Behind the loop/);
     assert.equal(r.outcome.via, 'browser');
+  });
+
+  it('that ends on a few words of another site stays an error: the address changed hands', async () => {
+    await assert.rejects(read('/taken'), (e) => e.code === 'too_many_redirects');
   });
 
   it('stays an error with render "never"', async () => {

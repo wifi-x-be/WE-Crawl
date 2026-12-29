@@ -2,7 +2,8 @@
 // Internet Archive kept, or failing that the one Common Crawl kept (commons.js), clearly marked and dated. It never goes around a refusal by the site itself: a page that
 // robots.txt closes is not asked for, and nothing private or secret-looking is ever sent to the archive.
 import { httpGet, assertRobotsAllowed, getRobots, isObviouslyPrivateHost } from './net.js';
-import { classify, present, wallOf } from './scrape.js';
+import { present, wallOf } from './scrape.js';
+import { understand } from './pictures.js';
 import { COMMONS, commonsCopy, commonsOn, forgetCommons } from './commons.js';
 
 const PUBLIC_BASE = 'https://web.archive.org';
@@ -16,7 +17,7 @@ export const LIMITS = { index: 10000, robots: 4000, replay: 40000, whole: 50000,
 // HTTP statuses of the live page that a copy can make up for. 401, 407 and 451 are decisions, not accidents.
 const STATUSES = (s) => s === 403 || s === 404 || s === 410 || s === 429 || s >= 500;
 const CODES = new Set(['blocked_by_site', 'dns_failed', 'tls_error', 'too_many_redirects', 'fetch_failed', 'timeout']);
-const WORTH_READING = /html|xhtml|pdf|text\/plain|json|warc\/revisit|officedocument|opendocument/i;
+const WORTH_READING = /html|xhtml|pdf|text\/plain|json|warc\/revisit|officedocument|opendocument|epub|msword|ms-excel|ms-powerpoint/i;
 const SECRET_WORD = /(^|[^a-z])(token|key|sig|signature|password|passwd|pwd|pass|session|sessionid|sid|auth|code|secret)([^a-z]|$)/;
 const SECRET_END = /(token|apikey|key|sig|signature|password|secret|auth|session|sessionid)$/;
 const LOCAL_SUFFIX = /\.(local|internal|lan|localdomain|home\.arpa|test|invalid|example|localhost|onion)$/;
@@ -142,6 +143,18 @@ async function findSnapshot(address, left) {
     if (WORTH_READING.test(String(rows[k][2] || ''))) return { ts: String(rows[k][0]), original: address };
   }
   return null;
+}
+
+/**
+ * The two captures before this one that hold something else, the latest first. Asked only when the last copy is worth
+ * nothing: an empty page or a check is what the library was given that day, not what the page said.
+ */
+async function capturesBefore(snap, left) {
+  const base = doubleUrl() || PUBLIC_BASE;
+  const index = await settle(asJson(`${base}/cdx/search/cdx?url=${encodeURIComponent(snap.original)}&output=json&filter=statuscode:200&collapse=digest&to=${snap.ts}&fl=timestamp,original,mimetype&limit=-5`, Math.min(LIMITS.index, left())));
+  if (!Array.isArray(index)) return [];
+  return index.filter((r) => Array.isArray(r) && /^\d{14}$/.test(String(r[0])) && String(r[0]) < snap.ts && WORTH_READING.test(String(r[2] || '')))
+    .map((r) => ({ ts: String(r[0]), original: snap.original })).reverse().slice(0, 2);
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -298,7 +311,11 @@ export async function archiveFallback(input, o = {}, { error = null, result = nu
     const address = verdict.url.href;
     const copies = copyOf(address);
     const first = await copies.snap;
-    return (first && !first.busy && shown(first, address, verdict.live, o)) || shown(await copies.second(), address, verdict.live, o);
+    if (first && !first.busy) {
+      const out = await shown(first, address, verdict.live, o) || await shownBefore(copies, first, address, verdict.live, o);
+      if (out) return out;
+    }
+    return await shown(await copies.second(), address, verdict.live, o);
   } catch {
     return null;
   }
@@ -324,15 +341,35 @@ export function copyKept(input, o, error) {
   return `The Internet Archive has a copy of ${stamp(ts).slice(0, 10)} but could not lend it just now: try again in a few minutes, or open ${doubleUrl() || PUBLIC_BASE}/web/${ts}/${original}`;
 }
 
+/** The last copy is worth nothing: the ones before it, looked up once per address, until one can be read. */
+async function shownBefore(copies, last, address, live, o) {
+  copies.before ||= within(LIMITS.whole, async (left) => {
+    const found = [];
+    for (const snap of await capturesBefore(last, left)) {
+      const copy = await settle(replay(snap, left));
+      if (copy && copy.busy) break;
+      if (!copy) continue;
+      found.push(copy);
+      if (await shown(copy, address, live, { ...o, formats: ['markdown'], sections: [], query: '', startIndex: 0 })) break;
+    }
+    return found;
+  });
+  for (const copy of await copies.before || []) {
+    const out = await shown(copy, address, live, o);
+    if (out) return out;
+  }
+  return null;
+}
+
 /** A copy presented like any result, or null when it is worth nothing (an error page, a wall, no text). */
-function shown(snap, address, live, o) {
+async function shown(snap, address, live, o) {
   if (!snap) return null;
   try {
     const captured = stamp(snap.ts);
     const library = snap.library || 'Internet Archive';
     const snapshotUrl = snap.proof || `${snap.base}/web/${snap.ts}/${snap.original}`;
     const warning = `The live page could not be read (${livePhrase(live)}). This is the copy ${library === 'Internet Archive' ? 'the ' : ''}${library} saved on ${captured.slice(0, 10)} (${snapshotUrl}); it may be out of date.`;
-    const page = classify({ url: snap.original, status: 200, rendered: false, warnings: [warning] }, snap.body, snap.contentType);
+    const page = await understand({ url: snap.original, status: 200, rendered: false, warnings: [warning] }, snap.body, snap.contentType, o);
     page.archive = { ...(snap.library ? { library } : {}), snapshot_url: snapshotUrl, captured_at: captured, live };
     page.fetch = { at: Date.now(), bytes: snap.body.length };
     page.requested = address;

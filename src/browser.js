@@ -6,6 +6,8 @@
 // that starts itself again, detached, is reached on a loopback port instead (devtools-socket.js).
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { WecrawlError } from './errors.js';
@@ -44,15 +46,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Finding the browser
 // ---------------------------------------------------------------------------------------------
 
-function candidates() {
-  const env = process.env;
+export function candidates(platform = process.platform, env = process.env) {
   const list = [];
-  if (process.platform === 'win32') {
+  if (platform === 'win32') {
     const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean);
     const apps = ['Google\\Chrome\\Application\\chrome.exe', 'Microsoft\\Edge\\Application\\msedge.exe',
       'BraveSoftware\\Brave-Browser\\Application\\brave.exe', 'Chromium\\Application\\chrome.exe'];
     for (const app of apps) for (const root of roots) list.push(path.join(root, app));
-  } else if (process.platform === 'darwin') {
+  } else if (platform === 'darwin') {
     const apps = ['Google Chrome.app/Contents/MacOS/Google Chrome', 'Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
       'Brave Browser.app/Contents/MacOS/Brave Browser', 'Chromium.app/Contents/MacOS/Chromium'];
     for (const app of apps) for (const root of ['/Applications', path.join(os.homedir(), 'Applications')]) list.push(path.join(root, app));
@@ -251,19 +252,22 @@ async function windowsProcesses(text) {
 /* The profile argument exactly, in a Windows command line (quoted or not), so that no longer folder name matches. */
 const profileFlag = (dir) => new RegExp(`(^|[\\s"])--user-data-dir="?${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?(?=\\s|$)`);
 
+/* The profile argument exactly, in a command line of Linux or macOS. Linux separates the arguments with a zero byte,
+   but a recent Chrome writes its own line again with spaces: both are read. */
+export const startedWith = (line, dir) => ` ${line.replace(/\0/g, ' ')} `.includes(` --user-data-dir=${dir} `);
+
 async function orphansOf(dir, onWindows = false) {
-  const flag = `--user-data-dir=${dir}`;
   try {
     if (process.platform === 'win32' && onWindows) {
       const exact = profileFlag(dir);
       return ((await windowsProcesses(dir)) || []).filter(([, line]) => exact.test(line)).map(([pid]) => pid);
     }
-    if (process.platform === 'linux') {
+    if (process.platform === 'linux' || process.platform === 'android') {
       const found = [];
       for (const name of await fs.promises.readdir('/proc')) {
         if (!/^\d+$/.test(name)) continue;
         try {
-          if ((await fs.promises.readFile(`/proc/${name}/cmdline`, 'utf8')).split('\0').includes(flag)) found.push(Number(name));
+          if (startedWith(await fs.promises.readFile(`/proc/${name}/cmdline`, 'utf8'), dir)) found.push(Number(name));
         } catch { /* ended meanwhile, or not ours to read */ }
       }
       return found;
@@ -273,7 +277,7 @@ async function orphansOf(dir, onWindows = false) {
         execFile('ps', ['-axww', '-o', 'pid=,command='], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (e, stdout) => resolve(e ? '' : String(stdout)));
       });
       return out.split('\n').map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
-        .filter((m) => m && ` ${m[2]} `.includes(` ${flag} `)).map((m) => Number(m[1]));
+        .filter((m) => m && startedWith(m[2], dir)).map((m) => Number(m[1]));
     }
   } catch { /* finding nothing is the safe answer */ }
   return [];
@@ -402,8 +406,9 @@ async function launch(kind) {
       : 'No Chrome, Edge, Brave or Chromium was found on this machine. Install one, or set WECRAWL_BROWSER_PATH. ' +
         'Pages that do not need JavaScript are still read without a browser.');
   }
+  // 'temp': a throwaway profile. 'profile': the signed-in one. Anything else: the folder of a private room (makeRoom).
   const temp = kind !== 'profile';
-  const dir = temp ? fs.mkdtempSync(path.join(os.tmpdir(), 'wecrawl-')) : config.profileDir;
+  const dir = kind === 'temp' ? fs.mkdtempSync(path.join(os.tmpdir(), 'wecrawl-')) : temp ? kind : config.profileDir;
   if (!temp) fs.mkdirSync(dir, { recursive: true });
   else {
     try { fs.writeFileSync(path.join(dir, OWNER_FILE), JSON.stringify({ pid: process.pid, started: new Date().toISOString() })); } catch { /* the profile works without the note */ }
@@ -421,6 +426,7 @@ async function launch(kind) {
   args.push(`--proxy-server=http://127.0.0.1:${guardPort}`, '--proxy-bypass-list=<-loopback>',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-quic');
   if (config.noSandbox) args.push('--no-sandbox');
+  if (kind !== 'temp') args.push(keepSession(dir));
   args.push('about:blank');
   if (restarts) return launchOnPort(kind, exe, dir, temp, args);
 
@@ -442,6 +448,7 @@ async function launch(kind) {
     b.product = v.product || '';
     b.userAgent = v.userAgent || '';
     await conn.send('Browser.setDownloadBehavior', { behavior: 'deny' }, undefined, 5000).catch(() => {});
+    if (kind !== 'temp') await holdOpen(conn);
   } catch (e) {
     if (b.exitCode === 0 && !b.product) {
       // It quit at once without an error: it started a second copy of itself, detached, that the pipe does not reach.
@@ -450,8 +457,8 @@ async function launch(kind) {
       return launchOnPort(kind, exe, dir, temp, args);
     }
     await shutdown(b);
-    const hint = !temp ? ' The signed-in profile may be open in another window: close the "wecrawl login" window and try again.'
-      : (process.platform === 'linux' && !config.noSandbox ? ' In a container or as root, set WECRAWL_NO_SANDBOX=1.' : '');
+    const hint = !temp ? ' The signed-in profile may be open in another window: close the sign-in window and try again.'
+      : (['linux', 'android'].includes(process.platform) && !config.noSandbox ? ' In a container or as root, set WECRAWL_NO_SANDBOX=1.' : '');
     const said = stderr.split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' / ');
     throw new WecrawlError('browser_failed', `The browser at "${exe}" did not start.${hint}${said ? ` It said: ${said.slice(0, 300)}` : ''}`);
   }
@@ -508,7 +515,7 @@ async function launchOnPort(kind, exe, dir, temp, pipeArgs) {
     try { child.kill(); } catch { /* already gone */ }
     // Only a throwaway profile is cleared by force: the signed-in one may be open in the person's own login window.
     if (temp) { await stopByProfile(dir); await removeProfile(dir); }
-    const hint = !temp ? ' The signed-in profile may be open in another window: close the "wecrawl login" window and try again.' : '';
+    const hint = !temp ? ' The signed-in profile may be open in another window: close the sign-in window and try again.' : '';
     const said = stderr.split('\n').map((l) => l.trim()).filter(Boolean).slice(-2).join(' / ');
     return new WecrawlError('browser_failed', `The browser at "${exe}" did not start${why ? ` (${why})` : ''}.${hint}${said ? ` It said: ${said.slice(0, 300)}` : ''}`);
   };
@@ -528,6 +535,7 @@ async function launchOnPort(kind, exe, dir, temp, pipeArgs) {
     b.product = v.product || '';
     b.userAgent = v.userAgent || '';
     await conn.send('Browser.setDownloadBehavior', { behavior: 'deny' }, undefined, 5000).catch(() => {});
+    if (kind !== 'temp') await holdOpen(conn);
     // Its own process id: what stops it if it ever stops answering, as it is not a child of this program.
     const info = await conn.send('SystemInfo.getProcessInfo', {}, undefined, 5000).catch(() => null);
     const main = info && Array.isArray(info.processInfo) ? info.processInfo.find((p) => p && p.type === 'browser') : null;
@@ -539,6 +547,8 @@ async function launchOnPort(kind, exe, dir, temp, pipeArgs) {
   restarts = true;
   return b;
 }
+
+let windowOpen = null; // the sign-in window, while it is open
 
 async function shutdown(b) {
   clearTimeout(b.idleTimer);
@@ -557,6 +567,7 @@ async function shutdown(b) {
 }
 
 async function acquire(kind) {
+  if (kind === 'profile' && windowOpen) throw new WecrawlError('person_needed', 'The sign-in window is still open: finish signing in there, or close it, and ask again.');
   for (let attempt = 0; attempt < 2; attempt++) {
     let p = starting.get(kind);
     if (!p) {
@@ -817,17 +828,58 @@ function markHiddenInPage(mark, cap, budget, doc = document) {
 export async function renderPage(url, opts = {}) {
   const {
     timeout = config.timeout, waitFor = null, actions = [], mobile = false, screenshot = false, fullPage = false,
-    useProfile = false, settle = 5000, robots = true, autoScroll = true, direct = false, network = false, inPage = '',
+    useProfile = false, settle = 5000, robots = true, autoScroll = true, direct = false, network = false, inPage = '', media = false,
   } = opts;
   // A site off the allowed list is refused before a browser is even started.
   let asked = null;
   try { asked = new URL(String(url)); } catch { /* the browser says what is wrong with the address */ }
   if (asked && (asked.protocol === 'http:' || asked.protocol === 'https:')) assertHostAllowed(asked.hostname);
-  const b = await acquire(useProfile ? 'profile' : 'temp');
+  const b = await acquire(typeof useProfile === 'string' ? useProfile : useProfile ? 'profile' : 'temp');
   try {
-    return await withSlot(b, () => renderOn(b, String(url), { timeout, waitFor, actions, mobile, screenshot, fullPage, settle, robots, autoScroll, direct, network, inPage, ephemeral: !useProfile }));
+    return await withSlot(b, () => renderOn(b, String(url), { timeout, waitFor, actions, mobile, screenshot, fullPage, settle, robots, autoScroll, direct, network, inPage, media, ephemeral: !useProfile }));
   } finally {
     release(b);
+  }
+}
+
+const NOTICE = /consent|cookie|\bcmp\b|privacy-mgmt|didomi|onetrust/i;
+/* c8 ignore start: runs inside a frame */
+function refuseCookies() {
+  const no = /^(?:continue without (?:accepting|agreeing)|reject(?: all)?|refuse(?: all)?|decline(?: all)?|deny(?: all)?|continuer sans accepter|tout refuser|refuser(?: tout)?|alles? (?:weigeren|ablehnen)|weigeren|ablehnen|doorgaan zonder accepteren|rechazar(?: todo)?|rifiuta(?: tutto)?|only necessary|necessary only)\b/i;
+  const b = [...document.querySelectorAll('button, a, [role="button"]')].find((x) => no.test((x.innerText || x.getAttribute('aria-label') || '').trim()));
+  if (b) b.click();
+  return !!b;
+}
+/* c8 ignore stop */
+
+/** Run a reader inside the frames of a page (addresses in `wanted`, the biggest first); the first useful answer, or null. */
+async function readFrames(conn, sessionId, send, mainFrame, expression, wanted, left) {
+  const found = new Map(); // address -> how to evaluate there
+  const off = conn.on(sessionId, (method, p) => {
+    if (method !== 'Target.attachedToTarget' || !p.targetInfo || p.targetInfo.type !== 'iframe') return;
+    found.set(p.targetInfo.targetId, { url: p.targetInfo.url, run: (e, t) => conn.send('Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true }, p.sessionId, t) });
+  });
+  try {
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, 5000);
+    const walk = (node) => { for (const c of node.childFrames || []) { found.set(c.frame.id, { url: c.frame.url, id: c.frame.id }); walk(c); } };
+    walk((await send('Page.getFrameTree', {}, 5000)).frameTree);
+    await sleep(300);
+    const run = async (f, e, t) => {
+      if (f.run) return (await f.run(e, t)).result.value;
+      const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id, worldName: 'wecrawl-frame' }, 5000);
+      return (await send('Runtime.evaluate', { expression: e, returnByValue: true, awaitPromise: true, contextId: executionContextId }, t)).result.value;
+    };
+    for (const f of found.values()) if (NOTICE.test(f.url)) await run(f, `(${refuseCookies})()`, 3000).catch(() => false);
+    const rank = (f) => { const i = wanted.findIndex((w) => w === f.url || w.split(/[?#]/)[0] === f.url.split(/[?#]/)[0]); return i < 0 ? 99 : i; };
+    const players = [...found.values()].filter((f) => !NOTICE.test(f.url) && rank(f) < 99).sort((x, y) => rank(x) - rank(y)).slice(0, 3);
+    for (const f of players) {
+      const read = await run(f, expression, left(60000)).catch(() => null);
+      if (read && !read.none && !read.again && !read.clip) return read;
+    }
+    return null;
+  } finally {
+    off();
+    await send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }, 3000).catch(() => {});
   }
 }
 
@@ -911,7 +963,7 @@ async function renderOn(b, url, o) {
           return;
         }
       }
-      if (main && status >= 200 && status < 300 && (!webPage || download)) {
+      if (main && status >= 200 && status < 300 && (!webPage || download) && !(o.media && !download && type.startsWith('video/'))) {
         try { await captureDocument(p); } catch (e) {
           state.failed = e instanceof WecrawlError ? e : new WecrawlError('fetch_failed', String((e && e.message) || e));
         }
@@ -1007,6 +1059,7 @@ async function renderOn(b, url, o) {
       { urlPattern: '*', resourceType: 'Document', requestStage: 'Response' },
     ] });
     const ua = config.userAgent || (o.mobile ? MOBILE_UA : identify(b.userAgent.replace(/Headless/g, '')));
+    if (ua && !o.mobile) lastAgent = ua;
     if (ua) await send('Emulation.setUserAgentOverride', { userAgent: ua, acceptLanguage: config.language.replace(/;q=[\d.]+/g, '') });
     await send('Emulation.setDeviceMetricsOverride', o.mobile
       ? { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true }
@@ -1123,6 +1176,14 @@ async function renderOn(b, url, o) {
         if (state.navs > navs) await loadedAgain(navs);
       }
       if (state.failed) throw state.failed;
+      // Nothing in the page itself, but it shows players of other sites: the same reader looks inside these frames, which
+      // stay where the page put them. A notice about cookies that covers the page is answered with "no".
+      if (read && read.none && Array.isArray(read.frames) && read.frames.length) {
+        const inside = await readFrames(conn, sessionId, send, state.mainFrame, o.inPage, read.frames, left).catch(() => null);
+        if (inside) read = { ...inside, title: read.title || inside.title, frames: read.frames };
+      }
+      // A reader may ask for a picture of one part of the screen: { clip: { x, y, width, height } } comes back with its data.
+      if (read && read.clip) read.clip.data = (await send('Page.captureScreenshot', { format: 'jpeg', quality: 88, clip: { ...read.clip, scale: 1 } }, left(15000))).data;
       return { url: await evaluate('location.href', 3000).catch(() => url), status: state.status || 200, headers: {}, contentType: state.mime, html: '', title: '', warnings, browser: b.product, read: read || null };
     }
     const hasActions = Array.isArray(o.actions) && o.actions.length > 0;
@@ -1319,15 +1380,331 @@ async function renderOn(b, url, o) {
 
 /**
  * Open a visible browser window on WECRAWL's own profile so the user can sign in to a site by hand.
- * Resolves when the window is closed. Pages read later with use_profile reuse that session.
+ * done({ cookies, tabs }) is asked every second whether the person is signed in: the window then closes by itself.
+ * named: the window gives WECRAWL's name to the sites, as the reading that follows does.
+ * Resolves when the window is closed: true if it closed by itself. Pages read later with use_profile reuse that session.
  */
-export async function openLoginWindow(url) {
+export function openLoginWindow(url, room = '', done = null, onAsksFirst = () => {}, named = false) {
+  if (windowOpen) return windowOpen;
+  const mine = loginWindowOf(url, room || config.profileDir, done, onAsksFirst, named).finally(() => { if (windowOpen === mine) { windowOpen = null; asksFirst = false; raise = () => {}; } });
+  windowOpen = mine;
+  return mine;
+}
+
+/* The signature of the last page opened, WECRAWL's name included. */
+let lastAgent = '';
+
+/** The sign-in window that is open now: a promise of its closing, or null. */
+export const loginWindow = () => windowOpen;
+
+/** Does that window still ask for an account of the browser itself, before it opens any site? A rule of some organisations. */
+export const browserAsksFirst = () => !!windowOpen && asksFirst;
+let asksFirst = false;
+let raise = () => {};
+/** Put the sign-in window in front of the others, once more. */
+export const raiseLoginWindow = () => { if (windowOpen) raise(); };
+const OWN_QUESTION = /^(?:chrome|edge|brave):\/\/(?:force-signin|profile-picker|signin|managed-user-profile-notice)\b/i;
+
+/* Windows opens the window of a program that works in the background behind the others: it is brought forward, and does
+   not stay on top. Elsewhere the system does it. The window is looked for by the number of our own process only. */
+const raiseScript = (pid) => `$ErrorActionPreference='SilentlyContinue'
+Add-Type -Namespace WeCrawl -Name Front -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);'
+for ($i = 0; $i -lt 60; $i++) {
+  $p = Get-Process -Id ${pid}; if (-not $p) { exit }
+  $h = $p.MainWindowHandle
+  if ($h -ne [IntPtr]::Zero) {
+    if ([WeCrawl.Front]::IsIconic($h)) { [void][WeCrawl.Front]::ShowWindow($h, 9) }
+    [void][WeCrawl.Front]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x43)
+    [void][WeCrawl.Front]::SetForegroundWindow($h)
+    [void][WeCrawl.Front]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x43)
+    exit
+  }
+  Start-Sleep -Milliseconds 250
+}`;
+function bringForward(pid) {
+  if (process.platform !== 'win32' || !pid) return;
+  try {
+    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(raiseScript(Number(pid)), 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true });
+    ps.on('error', () => {});
+    ps.unref();
+  } catch { /* the window stays where the system put it */ }
+}
+
+/* A browser forgets the sessions that carry no date when it closes, unless it is set to go on where it was: the same
+   setting as in its own options ("continue where you left off"). Only the session is wanted, not the old tabs: an old
+   tab that had passed the check of a site would close the window at once. A recent Chrome writes them twice, in Sessions
+   and in Sessions_Encrypted. */
+export function keepSession(dir) {
+  for (const name of ['Sessions', 'Sessions_Encrypted']) {
+    try { fs.rmSync(path.join(dir, 'Default', name), { recursive: true, force: true }); } catch { /* still held: an old tab may open again */ }
+  }
+  return '--restore-last-session';
+}
+
+/* When the last tab of a profile closes, the browser takes it for the end of the session and drops the sessions that
+   carry no date, between two pages. An empty tab stays open for as long as the browser runs. */
+const holdOpen = (conn) => conn.send('Target.createTarget', { url: 'about:blank' }, undefined, 5000).catch(() => {});
+
+/** The sign-in window, for the tests: more arguments, the time between two looks, who is told its port, what puts it in front. */
+export const LOGIN = { args: [], tick: 1000, started: null, raise: bringForward };
+
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+
+/* The address where the browser itself (not a page) is spoken to, or '' while it does not answer. */
+const browserDoor = (port) => new Promise((resolve) => {
+  const req = http.get({ host: '127.0.0.1', port, path: '/json/version', agent: false, timeout: 2000 }, (res) => {
+    let text = '';
+    res.setEncoding('utf8');
+    res.on('data', (d) => { text = (text + d).slice(0, 10000); });
+    res.on('error', () => resolve(''));
+    res.on('end', () => { try { resolve(new URL(JSON.parse(text).webSocketDebuggerUrl).pathname); } catch { resolve(''); } });
+  });
+  req.on('timeout', () => req.destroy());
+  req.on('error', () => resolve(''));
+});
+
+/* Looks at the window from outside while the person signs in: the addresses and titles of its tabs and the names of its cookies
+   (their values are dropped here, unread). Nothing is typed or clicked, and no page is entered, but for one: the page that was
+   asked for, once the person has answered the check in front of it (done.tab), is read where they opened it. Closes the window when
+   done() says so, or when its last tab is gone. Returns true when it closed a window that was done. */
+async function watchWindow(port, first, done, onAsksFirst) {
+  let conn = null;
+  let socket = null;
+  try {
+    for (const end = Date.now() + START_WAIT; ;) {
+      const where = await browserDoor(port);
+      if (where) { const o = await openSocket(port, where); socket = o.socket; conn = new SocketConnection(o.socket, o.rest); break; }
+      if (Date.now() > end) return false; // the person closes the window by hand
+      await sleep(300);
+    }
+    let seen = false;
+    let empty = 0;
+    let patience = 3;
+    let lost = 0;
+    for (;;) {
+      await sleep(LOGIN.tick);
+      // A look that a busy machine did not answer in time is only a look missed.
+      const missed = () => { if (conn.closed) throw new Error('closed'); return null; };
+      const list = await conn.send('Target.getTargets', {}, undefined, 5000).catch(missed);
+      if (!list) continue;
+      const { targetInfos } = list;
+      const shownTabs = targetInfos.filter((t) => t.type === 'page');
+      const tabs = shownTabs.map((t) => t.url);
+      // Some organisations have the browser ask for its own account before any site. Between that and the site, no tab for a moment.
+      const own = tabs.length > 0 && tabs.every((t) => OWN_QUESTION.test(t));
+      if (own && !asksFirst) { asksFirst = true; onAsksFirst(); }
+      if (tabs.length) { seen = true; empty = 0; if (!own) { patience = asksFirst ? 20 : patience; asksFirst = false; } } else if (seen && ++empty >= (asksFirst ? 20 : patience)) { await conn.send('Browser.close', {}, undefined, 5000).catch(() => {}); return false; }
+      // The browser had something of its own to ask first (a new tab, its welcome): then the page is opened, once.
+      if (lost >= 0) {
+        if (tabs.some((t) => /^(?:https?|file):/i.test(t))) lost = -1;
+        else if (tabs.length && tabs.every((t) => /^(?:about:blank|(?:chrome|edge|brave):\/\/(?:newtab|new-tab-page|welcome)\b)/i.test(t)) && ++lost >= 3) {
+          lost = -1;
+          await conn.send('Target.createTarget', { url: first }, undefined, 5000).catch(missed);
+        }
+      }
+      const jar = await conn.send('Storage.getCookies', {}, undefined, 5000).catch(missed);
+      if (!jar) continue;
+      const next = done({ tabs, titles: shownTabs.map((t) => t.title || ''), ids: shownTabs.map((t) => t.targetId), cookies: jar.cookies.map((c) => ({ name: c.name, domain: String(c.domain).replace(/^\./, ''), expires: c.expires })) });
+      if (next && next !== true) await followUp(conn, targetInfos, jar.cookies, next);
+      if (next === true || (next && next.end)) {
+        const open = done.tab && shownTabs.find((t) => (done.id ? t.targetId === done.id : t.url === done.tab));
+        if (open) done.page = await pageInTab(conn, open.targetId).catch(() => null);
+        await conn.send('Browser.close', {}, undefined, 5000).catch(() => {});
+        return true;
+      }
+    }
+  } catch { return false; /* closed by the person, or out of reach: its closing is waited for all the same */ } finally { if (socket) socket.destroy(); }
+}
+
+/* The page a person has open in the window, as it stands there once it has loaded. A question that fails is asked again:
+   the page may be on its way to another address, or the computer busy, and the person would have answered for nothing. */
+export async function pageInTab(conn, targetId) {
+  const { sessionId } = await conn.send('Target.attachToTarget', { targetId, flatten: true }, undefined, 5000);
+  const ask = async (expression) => (await conn.send('Runtime.evaluate', { expression, returnByValue: true }, sessionId, 5000)).result.value;
+  for (const end = Date.now() + 8000; ;) {
+    try {
+      while (Date.now() < end && (await ask('document.readyState')) !== 'complete') await sleep(250);
+      await sleep(Math.min(1000, LOGIN.tick)); // the text some pages add last
+      const [url, title, html] = await ask('[location.href, document.title, document.documentElement.outerHTML]');
+      return { url, title, html };
+    } catch (err) {
+      if (Date.now() >= end) throw err;
+      await sleep(250);
+    }
+  }
+}
+
+/* What the window with the list of networks asks for (see connect.js): close pop-ups that are done, erase one network's
+   session, write on our own page. No page of a site is entered. */
+async function followUp(conn, targets, cookies, { close, forget, say }) {
+  const quiet = (p) => p.catch(() => null);
+  const pages = targets.filter((t) => t.type === 'page');
+  if (close) for (const t of pages) if (close(t.url)) await quiet(conn.send('Target.closeTarget', { targetId: t.targetId }, undefined, 5000));
+  const own = pages.find((t) => /^file:/i.test(t.url));
+  if (!own || !(forget || say)) return;
+  const at = await quiet(conn.send('Target.attachToTarget', { targetId: own.targetId, flatten: true }, undefined, 5000));
+  if (!at) return;
+  const send = (method, params) => quiet(conn.send(method, params, at.sessionId, 5000));
+  if (forget) {
+    const hosts = new Set([new URL(forget.site).hostname]);
+    for (const c of cookies) {
+      const host = String(c.domain).replace(/^\./, '');
+      if (!forget.host.test(host)) continue;
+      hosts.add(host);
+      await send('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path });
+    }
+    for (const h of hosts) await send('Storage.clearDataForOrigin', { origin: `https://${h}`, storageTypes: 'all' });
+  }
+  if (say) await send('Runtime.evaluate', { expression: say });
+  await quiet(conn.send('Target.detachFromTarget', { sessionId: at.sessionId }, undefined, 5000));
+}
+
+async function loginWindowOf(url, dir, done, onAsksFirst, named) {
   const exe = findBrowser();
   if (!exe) throw new WecrawlError('no_browser', 'No Chrome, Edge, Brave or Chromium was found on this machine.');
   for (const b of [...live]) if (!b.temp) await shutdown(b);
   starting.delete('profile');
-  fs.mkdirSync(config.profileDir, { recursive: true });
-  const child = spawn(exe, [`--user-data-dir=${config.profileDir}`, '--no-first-run', '--no-default-browser-check', '--new-window', String(url)],
-    { stdio: 'ignore' });
-  await new Promise((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
+  fs.mkdirSync(dir, { recursive: true });
+  for (const end = Date.now() + 10000; profileHeld(dir) && Date.now() < end;) await sleep(200);
+  const port = done ? await freePort().catch(() => 0) : 0;
+  const child = spawn(exe, [`--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', keepSession(dir),
+    ...(port ? [`--remote-debugging-port=${port}`] : []), ...(named && lastAgent ? [`--user-agent=${lastAgent}`] : []),
+    ...(config.noSandbox ? ['--no-sandbox'] : []), ...LOGIN.args,
+    // Our own page opens as a small window without tabs; a site, in an ordinary one.
+    ...(/^file:/i.test(String(url)) ? ['--window-size=480,820', `--app=${url}`] : ['--new-window', String(url)])], { stdio: 'ignore' });
+  child.unref(); // a caller that stops waiting leaves the window to the person
+  const quit = new Promise((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
+  raise = () => LOGIN.raise(child.pid);
+  raise();
+  if (port && LOGIN.started) LOGIN.started(port);
+  const watched = port ? watchWindow(port, String(url), done, () => { raise(); onAsksFirst(); }) : Promise.resolve(false);
+  await quit;
+  // Some browsers hand the window over to a second copy of themselves and quit at once: the window is closed when the
+  // profile is free again.
+  await sleep(1500);
+  while (profileHeld(dir)) await sleep(500);
+  return within(watched, 8000).then((ended) => (ended ? watched : false));
+}
+
+/**
+ * Sign out on this machine: erase what the signed-in profile holds of a site (cookies and stored data). host: '' for every site.
+ * Returns the sites that were erased.
+ */
+export async function forgetSites(host = '') {
+  if (!fs.existsSync(config.profileDir)) return [];
+  const b = await acquire('profile');
+  try {
+    const { targetId } = await b.conn.send('Target.createTarget', { url: 'about:blank' });
+    try {
+      const { sessionId } = await b.conn.send('Target.attachToTarget', { targetId, flatten: true });
+      const send = (method, params) => b.conn.send(method, params, sessionId, 10000);
+      const { cookies } = await b.conn.send('Storage.getCookies', {}, undefined, 10000);
+      const of = (c) => String(c.domain).replace(/^\./, '');
+      const mine = cookies.filter((c) => !host || of(c) === host || host.endsWith(`.${of(c)}`) || of(c).endsWith(`.${host}`));
+      const hosts = new Set([...mine.map(of), ...(host ? [host, `www.${host}`] : [])]);
+      for (const c of mine) await send('Network.deleteCookies', { name: c.name, domain: c.domain, path: c.path });
+      for (const h of hosts) for (const scheme of ['https', 'http']) await send('Storage.clearDataForOrigin', { origin: `${scheme}://${h}`, storageTypes: 'all' }).catch(() => {});
+      return [...new Set(mine.map(of))];
+    } finally { b.conn.send('Target.closeTarget', { targetId }, undefined, 5000).catch(() => {}); }
+  } finally { release(b); }
+}
+
+/** A private room: a profile of its own for one page, to be erased with eraseRoom. A run that is killed leaves it to the next one. */
+export function makeRoom() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wecrawl-'));
+  fs.writeFileSync(path.join(dir, OWNER_FILE), JSON.stringify({ pid: process.pid, started: new Date().toISOString() }));
+  return dir;
+}
+
+/** Close what still runs in a private room and erase it. Returns true when nothing is left of it. */
+export async function eraseRoom(dir) {
+  starting.delete(dir);
+  for (const b of [...live]) if (b.dir === dir) await shutdown(b);
+  if (fs.existsSync(dir)) await removeProfile(dir);
+  return !fs.existsSync(dir);
+}
+
+/** Is a browser using this profile right now? */
+function profileHeld(dir) {
+  if (process.platform !== 'win32') {
+    try {
+      const pid = Number(/-(\d+)$/.exec(fs.readlinkSync(path.join(dir, 'SingletonLock')))[1]);
+      process.kill(pid, 0); // asks whether it runs; stops nothing
+      return true;
+    } catch (e) { return e.code === 'EPERM'; }
+  }
+  try { fs.closeSync(fs.openSync(path.join(dir, 'lockfile'), 'r+')); return false; } catch (e) { return e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'EACCES'; }
+}
+
+/** The names of the cookies the signed-in profile holds for an address. Their values are dropped here, unread. */
+export async function cookieNames(url, room = '') {
+  const b = await acquire(room || 'profile');
+  try {
+    const { targetId } = await b.conn.send('Target.createTarget', { url: 'about:blank' });
+    try {
+      const { sessionId } = await b.conn.send('Target.attachToTarget', { targetId, flatten: true });
+      const { cookies } = await b.conn.send('Network.getCookies', { urls: [url] }, sessionId, 5000);
+      return cookies.map((c) => c.name);
+    } finally { b.conn.send('Target.closeTarget', { targetId }, undefined, 5000).catch(() => {}); }
+  } finally { release(b); }
+}
+
+/* Runs in an empty page: the sound of the file that was handed to it, as 16-bit samples kept in the page. */
+/* c8 ignore start */
+async function decodeHere(from, to, rate) {
+  const file = document.querySelector('input').files[0];
+  const data = await file.slice(from, to || file.size).arrayBuffer();
+  let sound;
+  try { sound = await new OfflineAudioContext(1, 1, rate).decodeAudioData(data); } catch { return -1; }
+  const all = Array.from({ length: sound.numberOfChannels }, (_, c) => sound.getChannelData(c));
+  const out = new Int16Array(sound.length);
+  for (let i = 0; i < out.length; i++) {
+    let v = 0;
+    for (const c of all) v += c[i];
+    out[i] = Math.max(-32768, Math.min(32767, Math.round((v / all.length) * 32767)));
+  }
+  window.said = new Uint8Array(out.buffer);
+  return window.said.length;
+}
+function partHere(from, size) {
+  let s = '';
+  const part = window.said.subarray(from, from + size);
+  for (let i = 0; i < part.length; i += 32768) s += String.fromCharCode.apply(null, part.subarray(i, i + 32768));
+  return btoa(s);
+}
+/* c8 ignore stop */
+
+/**
+ * The samples of a sound file of this computer, opened by the browser (for a computer without ffmpeg): 16 bits, one channel.
+ * slice: read an MP3 that many bytes at a time, so that an hour of sound does not fill the memory; 0: in one go.
+ */
+export async function decodeSound(file, { rate, slice = 0, most, signal }) {
+  const size = fs.statSync(file).size;
+  const b = await acquire('temp');
+  try {
+    const { targetId } = await b.conn.send('Target.createTarget', { url: 'about:blank' });
+    try {
+      const { sessionId } = await b.conn.send('Target.attachToTarget', { targetId, flatten: true });
+      const send = (method, params, t) => b.conn.send(method, params, sessionId, t);
+      const call = async (fn, ...args) => {
+        if (signal && signal.aborted) throw new WecrawlError('aborted', 'Listening was cancelled.');
+        const r = await send('Runtime.evaluate', { expression: `(${fn.toString()})(...${JSON.stringify(args)})`, returnByValue: true, awaitPromise: true }, 180000);
+        return r.exceptionDetails ? -1 : r.result.value;
+      };
+      await send('Runtime.evaluate', { expression: 'document.body.appendChild(Object.assign(document.createElement("input"), { type: "file" })) && 1' });
+      const { root } = await send('DOM.getDocument', { depth: 0 });
+      const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input' });
+      await send('DOM.setFileInputFiles', { nodeId, files: [file] });
+      const out = [];
+      let got = 0;
+      for (let from = 0; from < size && got < most; from += slice || size) {
+        const length = await call(decodeHere, from, slice ? Math.min(size, from + slice) : 0, rate);
+        if (length < 0) { if (out.length) continue; break; } // the end of an MP3 may hold no sound, only its labels
+        for (let at = 0; at < length; at += 3 << 20) { const part = Buffer.from(await call(partHere, at, 3 << 20), 'base64'); got += part.length; out.push(part); }
+      }
+      return Buffer.concat(out);
+    } finally { b.conn.send('Target.closeTarget', { targetId }, undefined, 5000).catch(() => {}); }
+  } finally { release(b); }
 }

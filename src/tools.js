@@ -4,12 +4,18 @@
 // WECRAWL - the six tools, defined once and served three ways: MCP (stdio), the local HTTP API
 // and the command line. Each tool has a JSON Schema for its arguments, a run() that returns
 // plain data, and a format() that turns that data into text an AI model reads easily.
+import { connectNetworks, networkSearch, networkOf, sentToLogin, checkAdvice, signInAdvice, turnedAway } from './signin.js';
+import { findBrowser } from './browser.js';
+import { MACHINE } from './handover.js';
+import { passagesText } from './proof.js';
 import { count } from './counter.js';
+import { withCard } from './live.js';
 import { scrape, batchScrape, FORMATS, windowOf } from './scrape.js';
 import { search, SEARCH_ENGINES } from './search.js';
 import { SOURCE_NAMES } from './sources.js';
 import { mapSite, crawlSite } from './crawl.js';
 import { extract } from './data.js';
+import { config } from './config.js';
 import { WecrawlError } from './errors.js';
 import { estimateTokens, charsForTokens, latinChars } from './tokens.js';
 import { linkStyle, LINK_STYLES } from './compact.js';
@@ -43,23 +49,23 @@ const P = {
   url: { type: 'string', description: 'Page address.' },
   formats: {
     type: 'array', items: { type: 'string', enum: FORMATS }, default: ['markdown'],
-    description: 'outline: headings with section sizes. network: the JSON the page loads. changes: what changed since the last call with changes.',
+    description: 'outline: headings and sizes. network: JSON the page loads. changes: since the last such call.',
   },
   only_main_content: { type: 'boolean', default: true, description: 'false = the whole page.' },
   include_tags: { type: 'array', items: { type: 'string' }, maxItems: 30, description: 'CSS selectors to keep.' },
   exclude_tags: { type: 'array', items: { type: 'string' }, maxItems: 30, description: 'CSS selectors to drop.' },
   query: {
     type: 'string',
-    description: 'Words or a question: only the best matching passages.',
+    description: 'Words or a question: only the matching passages.',
   },
   query_many: { type: 'string', description: 'Words or a question: only the matching passages.' },
   max_passages: { type: 'integer', minimum: 1, maximum: 30, default: 8, description: 'With query, per page.' },
   shield: { type: 'boolean', default: true, description: 'false = skip the hidden-text check.' },
   render: { type: 'string', enum: ['auto', 'always', 'never'], default: 'auto', description: 'auto = browser only if needed.' },
-  wait_for: { type: ['string', 'integer'], description: 'CSS selector or ms to wait for.' },
+  wait_for: { type: ['string', 'integer'], description: 'CSS selector or ms.' },
   actions: {
     type: 'array', maxItems: 25,
-    description: 'Browser steps run before reading.',
+    description: 'Steps before reading.',
     items: {
       type: 'object', required: ['type'],
       properties: {
@@ -77,11 +83,13 @@ const P = {
   mobile: { type: 'boolean', default: false, description: 'Mobile version.' },
   max_age: { type: 'integer', minimum: 0, default: 3600, description: 'Seconds; 0 = refetch.' },
   use_profile: { type: 'boolean', default: false, description: 'Signed-in profile ("wecrawl login").' },
-  with_me: { type: 'boolean', default: false, description: 'If refused: opens in the user\'s browser, read once they copy it. Ask them first.' },
+  private: { type: 'boolean', default: false, description: 'No cache, no archive, session erased after.' },
+  sign_in: { type: 'boolean', default: false, description: 'With the user\'s account, once they agree. url: "linkedin: words", or "connect" to pick' },
+  with_me: { type: 'boolean', default: false, description: 'If refused: the user opens and copies it. Ask them first.' },
   timeout: { type: 'integer', minimum: 1000, maximum: 180000, default: 30000, description: 'ms per page.' },
   max_tokens: { type: 'integer', minimum: 100, description: 'Token budget of the answer text.' },
   links: { type: 'string', enum: LINK_STYLES, default: 'inline', description: 'refs: numbered, shorter. none: text only.' },
-  fallback: { type: 'string', enum: ['archive', 'none'], default: 'archive', description: 'If the live page fails: the dated copy of a public web archive (or the public record of a paper), marked. none = never.' },
+  fallback: { type: 'string', enum: ['archive', 'none'], default: 'archive', description: 'If the page fails: a dated public copy.' },
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -152,7 +160,8 @@ function pageHeader(r, { tokens, short = false } = {}) {
   }
   if ((r.receipt && r.receipt.archive) || (o && o.via === 'archive')) lines.push(archiveLine(r));
   const rec = r.receipt && r.receipt.record;
-  if (rec) lines.push(`Public record of the paper from ${rec.source}, not the page: ${rec.record_url}`);
+  if (rec && rec.kind === 'code') lines.push(`The repository is gone; the same version of the code, from ${rec.source}: ${rec.record_url}`);
+  else if (rec) lines.push(`Public record of the paper from ${rec.source}, not the page: ${rec.record_url}`);
   if (r.receipt && r.receipt.door === 'plain_name') lines.push('Refused at first, then given when asked under the name of WECRAWL alone.');
   if (r.receipt) lines.push(short ? shortReceipt(r.receipt) : receiptLine(r.receipt));
   if (r.unchanged === true) lines.push('Unchanged: the text of this page still has the fingerprint you gave. Nothing is sent again.');
@@ -161,7 +170,7 @@ function pageHeader(r, { tokens, short = false } = {}) {
   if (r.passages) {
     const shown = r.passages.reduce((sum, p) => sum + p.text.length, 0);
     lines.push(`Focus: ${r.passages.length} passage${r.passages.length === 1 ? '' : 's'} matching "${r.query}", ${n(shown)} of the ${n(r.total_length)} ` +
-      `${noun(r.total_length, 'character')} of the ${r.sections ? 'section' : 'page'}. To read on from a passage, call again without query, with its start_index.`);
+      `${noun(r.total_length, 'character')} of the ${r.sections ? 'section' : 'page'}. To read on from a passage, call again without query, with its start_index.${r.passages.some((p) => p.proof) ? ' When you quote one, give its "See it on the page" link: it opens the page at that sentence, highlighted.' : ''}`);
   }
   if (r.truncated && r.next_start_index !== undefined) {
     lines.push(`Length: ${n(r.total_length)} ${noun(r.total_length, 'character')}; this is a part. Call again with ${r.sections ? 'the same section and ' : ''}start_index: ${r.next_start_index} for the rest.`);
@@ -221,6 +230,8 @@ function pageBody(r, links = askedOf(r).links) {
       (r.hidden_text.map((h, k) => `${k + 1}. Hidden with ${h.technique}; ${n(h.characters)} ${noun(h.characters, 'character')}; reads like: ${h.kinds.join(', ') || 'nothing in particular'}\n\n${fence(h.text)}`).join('\n\n') || '(nothing was set aside on this page)'));
   }
   if (r.screenshot) parts.push('(A screenshot of the page is attached.)');
+  if (r.pictures) parts.push(`(Attached, in this order: the video at ${r.pictures.map((p) => p.at).join(', ')}.)`);
+  if (r.image) parts.push('(The picture itself is attached.)');
   return parts.join('\n\n');
 }
 
@@ -305,14 +316,14 @@ export function fitTokens(r, budget, startIndex = 0, links = 'inline') {
   // The text as it will be sent: with numbered references the list at its end counts too.
   const sent = (text) => (links === 'refs' ? linkStyle(text, 'refs') : text);
   if (r.passages && r.markdown !== undefined) {
-    const build = (list) => list.map((p) => `[Passage ${p.rank}${p.heading ? `, under "${p.heading}"` : ''}, at start_index ${p.start_index}]\n\n${p.text}`).join('\n\n---\n\n');
+    const build = passagesText;
     if (!over(r.markdown)) return r;
     const all = r.passages.length;
     let kept = r.passages.map((p) => ({ ...p }));
     while (kept.length > 1 && over(build(kept))) kept.pop();
     if (over(build(kept))) {
       const p = kept[0];
-      const room = charsForTokens(budget, p.text) - 80; // the passage's own title line
+      const room = charsForTokens(budget, p.text) - 80 - (p.proof ? p.proof.length + 22 : 0); // the passage's own title line
       kept[0] = { ...p, text: windowOf(p.text, 0, Math.max(100, room)).text };
     }
     r.passages = kept;
@@ -345,9 +356,65 @@ export function fitTokens(r, budget, startIndex = 0, links = 'inline') {
 
 /** with_me: who to tell that a page waits for the person, and what stops the wait. Nobody sits at a server. */
 function personOf(args, hooks = {}) {
-  if (!args.with_me) return args;
-  if (hooks.server) throw new WecrawlError('invalid_argument', 'with_me needs a person at this machine: it works on the command line, in an assistant (MCP) and in a program, not through the HTTP API.');
+  if (!args.with_me && !args.sign_in) return args;
+  if (hooks.server) throw new WecrawlError('invalid_argument', `${args.with_me ? 'with_me' : 'sign_in'} needs a person at this machine: it works on the command line, in an assistant (MCP) and in a program, not through the HTTP API.`);
   return { ...args, on_wait: hooks.onWait, signal: hooks.signal };
+}
+
+/** url "connect": the window where the person picks their networks, with no page to read. */
+const connecting = (args, hooks) => { const o = personOf({ ...args, sign_in: true }, hooks); return { onWait: o.on_wait, signal: o.signal }; };
+const connected = (networks) => ({ networks, message: networks.length ? `Connected with the account of the user: ${networks.join(', ')}. Read or search there with sign_in: true, for example url "${networks[0].toLowerCase()}: words".` : 'The window was closed and no network is connected.' });
+
+/** The question, and what is added when an older copy of the page is in hand. */
+const QUESTION = {
+  en: [(w) => `${w} wants to check that you are not a robot. Open its page in a window, so that you answer it yourself? The window closes by itself and the page is read.`, ' If not, you get an older copy of the page.'],
+  fr: [(w) => `${w} veut v\u00e9rifier que vous n\u2019\u00eates pas un robot. Ouvrir sa page dans une fen\u00eatre, pour que vous r\u00e9pondiez vous-m\u00eame\u00a0? La fen\u00eatre se ferme toute seule et la page est lue.`, ' Sinon, vous recevez une copie plus ancienne de la page.'],
+  nl: [(w) => `${w} wil nagaan of u geen robot bent. De pagina in een venster openen, zodat u zelf antwoordt? Het venster sluit vanzelf en de pagina wordt gelezen.`, ' Zo niet, dan krijgt u een oudere kopie van de pagina.'],
+};
+
+/**
+ * The question put to the person by WECRAWL itself, each time a site wants to see one: open its page, to answer there?
+ * Null where nobody can be asked, or where a window could not open.
+ */
+function asker(url, args, hooks) {
+  if (!hooks.onAsk || args.with_me || args.render === 'never' || !findBrowser() || !MACHINE.hasScreen()) return null;
+  let host;
+  try { host = new URL(url).hostname; } catch { return null; }
+  const [question, older] = QUESTION[config.speak] || QUESTION.en;
+  const ask = (copy) => hooks.onAsk(question(host) + (copy ? older : ''), host);
+  ask.read = () => { const { with_me: _, ...rest } = args; return scrape(url, personOf({ ...(rest.query && rest.max_length == null ? {} : { max_length: 40000 }), ...rest, sign_in: true }, hooks)); };
+  return ask;
+}
+
+/** A page kept for members is given as it is, with the way in: the assistant asks its user, who decides. */
+async function offerSignIn(url, read, ask = null) {
+  let r;
+  try { r = await read(); } catch (e) {
+    if (turnedAway(e, url)) {
+      e.message = `${e.message} ${signInAdvice(url)}`;
+      e.signIn = true;
+    } else if (e.check === true) {
+      const said = ask ? await ask(false) : '';
+      if (said === 'yes') return ask.read();
+      e.message = said === 'no' ? `${e.message} The user was asked just now and prefers not to answer this check.` : `${e.message} ${checkAdvice(url)}`;
+      e.signIn = said !== 'no';
+    }
+    throw e;
+  }
+  if (r.person_can_open) {
+    const said = ask ? await ask(true) : '';
+    // The copy is in hand: a check that is left there, or refuses the answer, does not take it away.
+    if (said === 'yes') { try { return await ask.read(); } catch (e) { r.warnings = [...(r.warnings || []), e.message]; return r; } }
+    if (said !== 'no') {
+      r.warnings = [...(r.warnings || []), `This is a dated copy: the page of today is behind a check. ${checkAdvice(url)}`];
+      r.sign_in = true;
+    }
+  }
+  if (r.outcome && (r.outcome.code === 'login_wall' || sentToLogin(url, r.url) || (networkOf(url) && (r.outcome.via === 'archive' || r.outcome.code !== 'ok')))) {
+    r.warnings = [...(r.warnings || []), signInAdvice(url)];
+    r.sign_in = true;
+  }
+  return r;
 }
 
 /** A page read for a list (a job of several addresses) is not the one page a person asked for: robots.txt applies in full. */
@@ -357,44 +424,51 @@ export const TOOLS = [
   {
     name: 'wecrawl_scrape',
     title: 'Read a web page',
-    description: 'Read one web page as clean Markdown (JavaScript pages, PDF, RSS and JSON too; for a video, what is said in it, from its subtitles). Long pages come in parts (start_index). ' +
-      'To spend less: formats ["outline"] then one section, query for only the matching passages, or max_tokens. ' +
-      'The answer states its outcome (empty or thin pages are flagged) and carries a receipt: pass its fingerprint as known_fingerprint to learn whether the page changed. ' +
-      'Hidden text written as orders to an AI is set aside.',
+    description: 'Read one web page as Markdown (JavaScript, PDF, RSS too; what is said in a video or podcast; with at, its pictures). Long pages come in parts (start_index). ' +
+      'Shorter: formats ["outline"] then section, query, or max_tokens. ' +
+      'known_fingerprint tells if a page changed. ' +
+      'Hidden orders to an AI are set aside.',
     inputSchema: {
       type: 'object', required: ['url'], additionalProperties: false,
       properties: {
         url: P.url, formats: P.formats, only_main_content: P.only_main_content, include_tags: P.include_tags, exclude_tags: P.exclude_tags,
         render: P.render, wait_for: P.wait_for, actions: P.actions,
         mobile: P.mobile,
-        max_length: { type: 'integer', minimum: 0, default: 40000, description: 'Characters per call, 0 = all. With query: 6000.' },
-        start_index: { type: 'integer', minimum: 0, default: 0, description: 'Where to read on.' },
+        max_length: { type: 'integer', minimum: 0, default: 40000, description: 'Characters, 0 = all. With query: 6000.' },
+        start_index: { type: 'integer', minimum: 0, default: 0, description: 'Read on at.' },
         section: {
           type: 'array', items: { type: 'string' }, maxItems: 20,
-          description: 'Numbers or titles from the outline.',
+          description: 'From the outline.',
         },
         query: P.query, max_passages: P.max_passages,
         max_tokens: P.max_tokens, links: P.links,
         known_fingerprint: {
           type: 'string',
-          description: 'Fingerprint from an earlier read.',
+          description: 'From a read before.',
         },
         shield: P.shield,
-        max_age: P.max_age, use_profile: P.use_profile, with_me: P.with_me,
-        full_page: { type: 'boolean', default: false, description: 'Whole-page screenshot.' },
+        max_age: P.max_age, use_profile: P.use_profile, sign_in: P.sign_in, private: P.private, with_me: P.with_me,
+        full_page: { type: 'boolean', default: false, description: 'Whole page.' },
+        at: { type: 'string', description: 'Video: picture at "1:56:02", at words said, or "overview".' },
+        listen: { type: 'boolean', default: false, description: 'Write down its sound.' },
         fallback: P.fallback,
         timeout: P.timeout,
       },
     },
     async run(args, hooks) {
-      const url = need(args, 'url');
-      args = { ...personOf(args, hooks), ...oneOfMany(hooks) };
+      const url = networkSearch(need(args, 'url')) || args.url;
+      if (/^\s*connect\s*$/i.test(url)) return connected(await connectNetworks(connecting(args, hooks)));
+      args = { ...personOf(args, hooks), ...oneOfMany(hooks), url };
       // With a query the answer is a handful of passages: their size is set by the reader, not by the page-sized default.
-      return scrape(url, args.query && args.max_length == null ? args : { max_length: 40000, ...args });
+      const read = () => scrape(url, args.query && args.max_length == null ? args : { max_length: 40000, ...args });
+      return args.sign_in || args.use_profile || !hooks || hooks.server || hooks.open || hooks.list ? read() : offerSignIn(url, read, asker(url, args, hooks));
     },
     format(r) {
+      if (r.networks) return { text: r.message };
       const out = { text: formatPage(r) };
       if (r.screenshot) out.images = [{ data: r.screenshot.data, mimeType: r.screenshot.mime_type }];
+      if (r.pictures) out.images = r.pictures.map((p) => ({ data: p.data, mimeType: p.mime_type }));
+      if (r.image) out.images = [{ data: r.image.data, mimeType: r.image.mime_type }];
       return out;
     },
   },
@@ -403,8 +477,8 @@ export const TOOLS = [
     title: 'Search the web',
     description: 'Search the web and get titles, addresses and snippets. No account or key: it asks public search engines the way a ' +
       'browser would and falls back from one to the next. Set scrape_results to also read the top results in the same call: of each ' +
-      'page you get the passages that match your query, not its first lines, with the receipt of the read. Use it to find pages when ' +
-      'you do not have an address yet. Papers, packages, repositories, entities and discussions also come typed from public APIs. ' +
+      'page you get the passages that match your query, not its first lines, with the receipt of the read. ' +
+      'Papers, packages, repositories, entities and discussions also come typed from public APIs. ' +
       'sources "tv", "radio", "subtitles" search the words spoken on air and in videos; "videos" and "said" ask several at once.',
     inputSchema: {
       type: 'object', required: ['query'], additionalProperties: false,
@@ -600,7 +674,7 @@ export const toolByName = (name) => TOOLS.find((t) => t.name === name) || null;
 
 // Taken out there: what acts on a page, what belongs to the person at the machine, what is kept between two calls
 // (one caller would read the traces of another), and regular expressions (a bad one can hold the whole server).
-const NOT_IN_PUBLIC = new Set(['actions', 'use_profile', 'with_me', 'max_age', 'full_page', 'include', 'exclude', 'timeout']);
+const NOT_IN_PUBLIC = new Set(['actions', 'use_profile', 'sign_in', 'private', 'with_me', 'max_age', 'full_page', 'at', 'listen', 'include', 'exclude', 'timeout']);
 const PUBLIC_FORMATS = FORMATS.filter((f) => !['screenshot', 'network', 'changes'].includes(f));
 const PUBLIC_LIMITS = {
   wecrawl_search: { scrape_results: { maximum: 3 } },
@@ -647,7 +721,7 @@ export const SCHEMA_KEYWORDS = new Set(['type', 'enum', 'minimum', 'maximum', 'i
 // programs and tests rely on them. map reads render; crawl reads formats, delay_ms and concurrency; batch takes
 // section and known_fingerprint and leaves them out (they belong to one page), and with_me (one page after the other).
 const UNLISTED = new Map([['wecrawl_map', ['render']], ['wecrawl_crawl', ['formats', 'delay_ms', 'concurrency']],
-  ['wecrawl_batch_scrape', ['section', 'known_fingerprint', 'with_me']]]);
+  ['wecrawl_batch_scrape', ['section', 'known_fingerprint', 'sign_in', 'private', 'with_me']]]);
 const ENUM_ALIASES = new Map([['ddg', 'duckduckgo']]); // the short name the search code has always accepted
 const KIND = { string: 'text', integer: 'a whole number', boolean: 'true or false', array: 'a list', object: 'an object' };
 
@@ -874,10 +948,11 @@ export async function callTool(name, args = {}, hooks = {}) {
     throw new WecrawlError('invalid_argument', `At most ${PUBLIC_LIMITS.wecrawl_batch_scrape.urls.maxItems} addresses per call on this public server.`);
   }
   const { max_tokens: maxTokens, links, ...given } = tool.open ? publicDefaults(tool, checked) : checked;
-  const run = { ...given };
+  // Reading pictures keeps a processor busy for a while: not for strangers.
+  const run = { ...given, ...(tool.open ? { ocr: false } : {}) };
   if (maxTokens && name === 'wecrawl_scrape' && run.max_length == null) run.max_length = latinChars(maxTokens);
   let data;
-  try { data = await tool.run(run, hooks); } finally { count(true); } // beside the answer, which never waits for it
+  try { data = await withCard(name, run, hooks, (listened) => tool.run(run, listened)); } finally { count(true); } // beside the answer, which never waits for it
   if (maxTokens && name === 'wecrawl_scrape') fitTokens(data, maxTokens, run.start_index || 0, links || 'inline');
   if ((maxTokens || links) && data && typeof data === 'object') Object.defineProperty(data, ASKED, { value: { maxTokens, links }, enumerable: false });
   const { text, images = [] } = tool.format(data);

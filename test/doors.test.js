@@ -9,7 +9,7 @@ sandbox();
 process.env.WECRAWL_ROBOTS = 'strict'; // the rules of robots.txt for every read; one page asked for by its address: test/asked.test.js
 const { forgetArchive, LIMITS } = await import('../src/archive.js');
 const { readOne, scrapeOptions, batchScrape } = await import('../src/scrape.js');
-const { paperIn } = await import('../src/doors.js');
+const { codeIn, codeDoor, paperIn } = await import('../src/doors.js');
 const { resetLimits, gaps } = await import('../src/sources.js');
 const { closeConnections } = await import('../src/net.js');
 gaps.default = 0;
@@ -70,6 +70,84 @@ describe('asked under our own name alone', () => {
   });
 });
 
+describe('the public entrance of a WordPress site', () => {
+  const ON = { WECRAWL_ARCHIVE: undefined, WECRAWL_ARCHIVE_URL: 'http://127.0.0.1:9' };
+  const post = JSON.stringify([{ slug: 'how-to-pick-a-router', link: '/x', title: { rendered: 'How to pick a router' }, content: { rendered: `<p>${'A router moves packets between networks. '.repeat(20)}</p>` } }]);
+  const OPEN = { type: 'text/plain', body: 'User-agent: *\nDisallow: /wp-admin/' };
+  const blog = (robots) => (u) => (u.pathname === '/robots.txt' ? robots : u.pathname === '/wp-json/wp/v2/posts' ? { type: 'application/json', body: post } : NO);
+
+  it('gives the post the page refused, and says where it comes from', async () => {
+    await site(blog(OPEN), async (s) => {
+      const r = await read(`${s.base}/news/how-to-pick-a-router/`);
+      assert.match(r.markdown, /moves packets/);
+      assert.equal(r.receipt.door, 'wordpress');
+      assert.ok(r.warnings.some((w) => /public WordPress entrance/.test(w)));
+    }, ON);
+  });
+
+  it('stays shut when robots.txt closes it or cannot be read, for another post, and with fallback "none"', async () => {
+    const closed = { type: 'text/plain', body: 'User-agent: *\nDisallow: /wp-json/' };
+    for (const robots of [closed, NO, { status: 503, body: '' }]) {
+      await site(blog(robots), async (s) => {
+        await assert.rejects(read(`${s.base}/news/how-to-pick-a-router/`));
+        assert.ok(!s.hits.some((h) => h.startsWith('/wp-json')), String(s.hits));
+      }, ON);
+    }
+    await site(blog(OPEN), async (s) => {
+      await refused(read(`${s.base}/news/how-to-pick-a-switch/`), 'http_error');
+      await refused(read(`${s.base}/news/how-to-pick-a-router/`, { fallback: 'none' }), 'http_error');
+    }, ON);
+  });
+});
+
+describe('code at one exact version, whose repository is gone', () => {
+  const V = 'a1b2c3d4e5'.repeat(4);
+  const page = `https://github.com/ada/tools/blob/${V}`;
+  const gone = Object.assign(new Error('gone'), { code: 'http_error', status: 404 });
+  const row = (n) => `<tr><td class=swh-content><a href="/x"> <i class=mdi></i> ${n} </a><td>12 bytes`;
+  const library = (robots) => (u) => {
+    if (u.pathname === '/robots.txt') return { type: 'text/plain', body: robots };
+    if (u.pathname !== `/browse/revision/${V}/`) return null;
+    const by = '<a href="mailto:ada@example.org">Ada Example</a>';
+    const path = u.searchParams.get('path');
+    if (path === 'demo') return { body: `${by}<table class="table swh-directory-table"><tbody>${row('README.md')}${row('run.py')}</table>` };
+    if (path === 'demo/README.md') return { body: `${by}<pre><code class=md># Demo\n\nSay &lt;hello&gt; &amp; wave at the people who come by the house.</code></pre>` };
+    if (path === 'demo/run.py') return { body: `${by}<pre><code class=py>print(&quot;hello to the people who come by the house&quot;)\n</code></pre>` };
+    return { status: 404, body: 'no' };
+  };
+  const door = (path, { robots = 'User-agent: *\nDisallow: /api/\n', error = gone, options = {}, env = {} } = {}) => site(library(robots), (s) => withEnv({ WECRAWL_ARCHIVE: undefined, WECRAWL_CODE_URL: s.base, ...env },
+    async () => ({ r: await codeDoor(path, scrapeOptions({ render: 'never', max_age: 0, ...options }), error), hits: s.hits })));
+
+  it('knows the addresses that name a version, and no other', () => {
+    assert.deepEqual(codeIn(`${page}/demo/run.py`), { repo: 'ada/tools', version: V, path: 'demo/run.py' });
+    assert.deepEqual(codeIn(`https://raw.githubusercontent.com/ada/tools/${V}/a.md`), { repo: 'ada/tools', version: V, path: 'a.md' });
+    assert.deepEqual(codeIn(`https://gitlab.com/g/sub/tools/-/tree/${V}`), { repo: 'g/sub/tools', version: V, path: '' });
+    assert.deepEqual(codeIn(`https://codeberg.org/ada/tools/src/commit/${V}/a%20b.txt`), { repo: 'ada/tools', version: V, path: 'a b.txt' });
+    for (const no of ['https://github.com/ada/tools', 'https://github.com/ada/tools/blob/main/a.md', `https://example.org/ada/tools/blob/${V}/a.md`]) assert.equal(codeIn(no), null);
+  });
+
+  it('gives a folder with its README, or a file, says where it comes from, and names no author', async () => {
+    const { r } = await door(`${page}/demo`);
+    assert.match(r.markdown, /- run\.py/);
+    assert.match(r.markdown, /Say <hello> & wave/);
+    assert.ok(!/Ada Example|ada@example/.test(r.markdown), r.markdown);
+    assert.equal(r.outcome.via, 'record');
+    assert.equal(r.receipt.record.source, 'Software Heritage');
+    assert.match(r.warnings.join(' '), /not there any more/);
+    assert.match((await door(`${page}/demo/run.py`)).r.markdown, /print\("hello to the people/);
+  });
+
+  it('only for a repository that is gone, never against robots.txt, nor when copies are switched off', async () => {
+    const none = async (what) => { const { r, hits } = await door(`${page}/demo`, what); assert.equal(r, null); assert.equal(hits.filter((h) => h.startsWith('/browse')).length, 0); };
+    await none({ robots: 'User-agent: *\nDisallow: /browse/\n' });
+    await none({ error: Object.assign(new Error('no'), { code: 'http_error', status: 403 }) });
+    await none({ options: { fallback: 'none' } });
+    await none({ options: { private: true } });
+    await none({ env: { WECRAWL_ARCHIVE: 'off' } });
+    assert.equal((await door(`${page}/nowhere`)).r, null);
+  });
+});
+
 describe('the public record of a paper', () => {
   it('reads the DOI or the title in an address', () => {
     assert.deepEqual(paperIn('https://onlinelibrary.wiley.com/doi/full/10.1002/abc.123'), { doi: '10.1002/abc.123' });
@@ -87,6 +165,7 @@ describe('the public record of a paper', () => {
     if (u.pathname === '/works/10.5555/r.1') return { type: 'application/json', body: JSON.stringify({ message: item }) };
     if (u.pathname === '/works') return { type: 'application/json', body: JSON.stringify({ results: [
       { display_name: 'Another study entirely', abstract_inverted_index: inverted },
+      { display_name: 'Routers in old brick houses today: a measured study', id: 'https://openalex.org/W2', abstract_inverted_index: inverted, authorships: [] },
       { display_name: 'Routers in brick houses: a study', id: 'https://openalex.org/W1', abstract_inverted_index: inverted, authorships: [] }] }) };
     if (u.pathname.includes('wayback')) return { type: 'application/json', body: '{}' };
     if (u.pathname.includes('cdx')) return { type: 'application/json', body: '[]' };
@@ -111,6 +190,8 @@ describe('the public record of a paper', () => {
       const r = await read(`${s.base}/publication/77_Routers_in_brick_houses_a_study`);
       assert.match(r.markdown, /lose their signal/);
       assert.equal(r.receipt.record.source, 'OpenAlex');
+      const short = await read(`${s.base}/publication/79_Routers_in_old_brick_houses_today`);
+      assert.match(short.markdown, /# Routers in old brick houses today: a measured study/);
       await refused(read(`${s.base}/publication/78_Routers_in_wooden_houses_a_study`), 'http_error');
     }));
   });

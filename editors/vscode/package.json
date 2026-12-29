@@ -2,7 +2,7 @@
   "name": "we-crawl",
   "displayName": "WE-Crawl",
   "description": "Lets your AI assistant read web pages, PDFs and video transcripts as Markdown, from your own computer.",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "publisher": "wifi-x",
   "license": "AGPL-3.0-only",
   "icon": "icon.png",
@@ -22,7 +22,22 @@
     "mcpServerDefinitionProviders": [{ "id": "wecrawl", "label": "WE-Crawl" }],
     "commands": [
       { "command": "wecrawl.read", "title": "Read a web page or a video", "category": "WE-Crawl" },
-      { "command": "wecrawl.search", "title": "Search the web", "category": "WE-Crawl" }
-    ]
+      { "command": "wecrawl.search", "title": "Search the web", "category": "WE-Crawl" },
+      { "command": "wecrawl.show", "title": "Show the live view", "category": "WE-Crawl" }
+    ],
+    "viewsContainers": { "panel": [{ "id": "wecrawl", "title": "WE-Crawl", "icon": "$(radio-tower)" }] },
+    "views": { "wecrawl": [{ "type": "webview", "id": "wecrawl.live", "name": "Live", "icon": "$(radio-tower)", "contextualTitle": "WE-Crawl" }] },
+    "configuration": {
+      "title": "WE-Crawl",
+      "properties": {
+        "wecrawl.live.open": {
+          "type": "string",
+          "enum": ["always", "first", "never"],
+          "enumDescriptions": ["At every read, if it is closed", "At the first read after the editor starts", "Only when you open it"],
+          "default": "first",
+          "description": "When the live view opens by itself. It never takes the keyboard."
+        }
+      }
+    }
   }
 }

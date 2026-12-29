@@ -507,20 +507,22 @@ describe('doctor', () => {
     const dead = await freePort();
     const cacheDir = path.join(scratch, 'doctor-cache');
     const result = await cli(['doctor'], { env: {
-      WECRAWL_PROXY: `http://127.0.0.1:${dead}`, WECRAWL_ALLOWED_HOSTS: 'only.example', WECRAWL_BROWSER_PATH: path.join(scratch, 'no-browser.exe'), WECRAWL_CACHE_DIR: cacheDir,
+      WECRAWL_PROXY: `http://127.0.0.1:${dead}`, WECRAWL_ALLOWED_HOSTS: 'only.example', WECRAWL_BROWSER_PATH: path.join(scratch, 'no-browser.exe'), WECRAWL_CACHE_DIR: cacheDir, WECRAWL_OCR: 'off', WECRAWL_SPEECH_DIR: path.join(scratch, 'no-speech'),
     } });
     assert.equal(result.code, 1);
     assert.equal(result.err, '');
     const lines = result.out.split('\n');
     assert.equal(lines[0], `[ok]  Node.js ${process.versions.node}`);
     assert.equal(lines[1], '[!!]  Browser - no Chrome, Edge, Brave or Chromium found: pages that need JavaScript, and web search, will be limited');
-    assert.equal(lines[2], `[ok]  Cache folder - ${cacheDir}`);
-    assert.equal(lines[3], `[ok]  Proxy - http://127.0.0.1:${dead} (WECRAWL_PROXY or HTTPS_PROXY)`);
-    assert.equal(lines[4], '[ok]  Count of users and pages - off');
-    assert.equal(lines[5], '[ok]  Allowed sites - only only.example (WECRAWL_ALLOWED_HOSTS); web search works only with a search engine on that list, or through your own SearXNG instance');
-    assert.match(lines[6], /^\[!!\] {2}Read a page - "en\.wikipedia\.org" is not on the list of sites this WECRAWL may read/);
-    assert.match(lines[7], /^\[!!\] {2}Search the web - No search engine answered\. duckduckgo: "html\.duckduckgo\.com" is not on the list/);
-    assert.deepEqual(lines.slice(8), ['', '2 problems found.', '']);
+    assert.equal(lines[2], '[ok]  Text in pictures and scans - switched off (WECRAWL_OCR=off)');
+    assert.match(lines[3], /^\[ok\] {2}Words of a sound - not set up/);
+    assert.equal(lines[4], `[ok]  Cache folder - ${cacheDir}`);
+    assert.equal(lines[5], `[ok]  Proxy - http://127.0.0.1:${dead} (WECRAWL_PROXY or HTTPS_PROXY)`);
+    assert.equal(lines[6], '[ok]  Count of users and pages - off');
+    assert.equal(lines[7], '[ok]  Allowed sites - only only.example (WECRAWL_ALLOWED_HOSTS); web search works only with a search engine on that list, or through your own SearXNG instance');
+    assert.match(lines[8], /^\[!!\] {2}Read a page - "en\.wikipedia\.org" is not on the list of sites this WECRAWL may read/);
+    assert.match(lines[9], /^\[!!\] {2}Search the web - Web search is off on this WECRAWL: it may only read the sites on its list/);
+    assert.deepEqual(lines.slice(10), ['', '2 problems found.', '']);
     assert.equal(lines.some((l) => /with the browser/.test(l)), false, 'no browser, no browser check');
     assert.ok(fs.existsSync(cacheDir), 'it made the cache folder it checks');
   });

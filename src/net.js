@@ -385,9 +385,11 @@ function dialTor(at, host, port) {
     const socket = net.connect({ host: at.host, port: at.port });
     let step = 0;
     let got = Buffer.alloc(0);
-    const fail = (e) => { socket.destroy(); reject(e); };
+    const fail = (e) => { clearTimeout(wait); socket.destroy(); reject(e); };
     const bad = (why, code = 'fetch_failed') => fail(new WecrawlError(code, `${host}: ${why}.`));
     const onClose = () => bad('Tor closed the connection');
+    // Tor runs on this computer, or next to it: a port that says nothing (Linux inside Windows drops such calls) is no Tor.
+    const wait = setTimeout(() => { if (!step) onError(Object.assign(new Error('no answer'), { code: 'ETIMEDOUT' })); }, 4000);
     const onError = (e) => fail(step ? new WecrawlError('fetch_failed', `${host}: the connection to Tor was lost (${e.code || e.message}).`) : Object.assign(e, { noTor: true }));
     const onData = (chunk) => {
       got = Buffer.concat([got, chunk]);
@@ -416,7 +418,7 @@ function dialTor(at, host, port) {
     socket.on('data', onData);
     socket.once('close', onClose);
     socket.once('error', onError);
-    socket.once('connect', () => { step = 1; socket.write(Buffer.from([5, 1, 0])); });
+    socket.once('connect', () => { clearTimeout(wait); step = 1; socket.write(Buffer.from([5, 1, 0])); });
   });
 }
 
@@ -529,7 +531,7 @@ export function sizeText(bytes) {
 const tooLarge = (cap) => new WecrawlError('too_large', `The response is larger than the ${sizeText(cap)} limit (WECRAWL_MAX_BYTES).`);
 
 /** Read a response body, stopping at the size limit. */
-function collect(res, cap, truncate) {
+function collect(res, cap, truncate, onBytes = null) {
   return new Promise((resolve, reject) => {
     if (!truncate && Number(res.headers['content-length']) > cap) { res.destroy(); reject(tooLarge(cap)); return; }
     const chunks = [];
@@ -548,6 +550,7 @@ function collect(res, cap, truncate) {
       }
       chunks.push(chunk);
       size += chunk.length;
+      if (onBytes) onBytes(size, Number(res.headers['content-length']) || 0);
     });
     res.on('end', () => settle(resolve, { raw: Buffer.concat(chunks, size), truncated: false }));
     res.on('error', (e) => settle(reject, e));
@@ -688,7 +691,7 @@ function exchange(url, o) {
         resolve({ status, headers: res.headers, raw: Buffer.alloc(0), truncated: false });
         return;
       }
-      collect(res, o.maxBytes, o.truncate).then((r) => resolve({ status, headers: res.headers, ...r }), reject);
+      collect(res, o.maxBytes, o.truncate, o.onBytes).then((r) => resolve({ status, headers: res.headers, ...r }), reject);
     });
     req.once('error', (e) => {
       // A connection kept open from an earlier request may have been closed by the site in the meantime.
@@ -752,7 +755,7 @@ export async function httpGet(input, opts = {}) {
       const cookies = jar.get(url.host);
       if (cookies && cookies.size) h.cookie = [h.cookie, ...[...cookies].map(([k, v]) => `${k}=${v}`)].filter(Boolean).join('; ');
       state.phase = 'answer';
-      const o = { method, headers: h, body, route, signal: controller.signal, insecure, maxBytes, truncate, state, dial: redial ? redial.after : 0 };
+      const o = { method, headers: h, body, route, signal: controller.signal, insecure, maxBytes, truncate, onBytes: opts.onBytes, state, dial: redial ? redial.after : 0 };
       let res;
       try {
         try {

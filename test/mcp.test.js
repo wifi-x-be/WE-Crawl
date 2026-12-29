@@ -247,7 +247,8 @@ describe('calling the tools on a site of this machine', () => {
     assert.equal(progress.length, 3);
     assert.deepEqual(progress.map((m) => m.params.progress), [1, 2, 3]);
     assert.ok(progress.every((m) => m.params.total === 5), 'the total is the page limit');
-    assert.ok(progress.every((m) => m.params.message === `Read ${m.params.message.slice(5)}` && m.params.message.startsWith(`Read ${site.base}/hub`)));
+    assert.deepEqual(progress.map((m) => m.params.message.split(' ')[0]), [2, 4, 6].map((n) => '\u2588'.repeat(n) + '\u2591'.repeat(10 - n)));
+    assert.ok(progress.every((m) => m.params.message.slice(11).startsWith(`Read ${site.base}/hub`)));
     // The progress comes before the answer, never after it.
     const answerAt = own.inbox.indexOf(answer);
     assert.ok(progress.every((m) => own.inbox.indexOf(m) < answerAt));

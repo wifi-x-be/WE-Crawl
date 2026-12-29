@@ -71,6 +71,8 @@ after(async () => {
 
 /** Run with the engines of the internet shut out: only 127.0.0.1 may be read, so DuckDuckGo is refused before any request. */
 const offline = (fn) => withEnv({ WECRAWL_ALLOWED_HOSTS: '127.0.0.1' }, fn);
+// Bing and Startpage are on the list here, but the tests run without a browser: they stop at that, and nothing leaves the machine.
+const browserless = (fn) => withEnv({ WECRAWL_ALLOWED_HOSTS: '127.0.0.1,www.bing.com,www.startpage.com' }, fn);
 
 // ---------------------------------------------------------------------------------------------
 
@@ -580,7 +582,7 @@ describe('auto mode: falling back from one engine to the next', () => {
   // Without the allowed-sites list, a fall-back would go to DuckDuckGo on the internet: these run closed on 127.0.0.1.
   it('lists every engine tried and why each one failed', async () => {
     engine.answer = () => ({ status: 500, body: 'down' });
-    await offline(async () => {
+    await browserless(async () => {
       const e = await refused(lib.search('router auto failed', {}), 'search_failed');
       assert.deepEqual(e.tried.map((t) => t.engine), ['searxng', 'duckduckgo', 'bing', 'startpage']);
       assert.equal(e.tried[0].error, 'The SearXNG instance answered HTTP 500.');
@@ -612,7 +614,7 @@ describe('auto mode: falling back from one engine to the next', () => {
 
   it('skips the engines nobody configured, and still says that no engine answered when the others fail', async () => {
     const unset = { WECRAWL_SEARXNG_URL: undefined, SEARXNG_URL: undefined, WECRAWL_BRAVE_API_KEY: undefined, BRAVE_API_KEY: undefined };
-    await withEnv(unset, () => offline(async () => {
+    await withEnv(unset, () => browserless(async () => {
       const e = await refused(lib.search('router auto unconfigured', {}), 'search_failed', /^No search engine answered\. duckduckgo: "html\.duckduckgo\.com" is not on the list/);
       assert.deepEqual(e.tried.map((t) => t.engine), ['duckduckgo', 'bing', 'startpage']);
     }));

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 WIFI-X
 // WECRAWL - text out of PDF files, zero dependencies.
 // Covers what most documents use: compressed streams, object streams, ToUnicode maps, standard
-// encodings, form XObjects. No OCR: a scanned PDF has no text to give.
+// encodings, form XObjects. A scanned PDF has no text to give here: see pictures.js.
 import zlib from 'node:zlib';
 import { WecrawlError } from './errors.js';
 import { textDecoder } from './charset.js';
@@ -817,13 +817,16 @@ export function pdfToText(buffer, { maxPages = 1000, budgetMs = 30000 } = {}) {
     if (Date.now() - started > budgetMs) { warnings.push(`Reading stopped after page ${done} of ${pages.length} (time limit).`); break; }
   }
   if (unpacked.cut) warnings.push('Some of this PDF unpacks into far more data than a document should hold (size limit): the text of those parts is missing.');
-  const body = parts.filter(Boolean);
-  const chars = body.reduce((n, p) => n + p.length, 0);
+  const chars = parts.reduce((n, p) => n + p.length, 0);
+  // The pages with no text of their own: all of them when the whole file is a scan, or is written in unreadable fonts.
+  let unread = parts.flatMap((p, i) => (p ? [] : [i + 1]));
   if (chars < 20 * done && doc.unmapped > 50) {
     warnings.push('This PDF uses fonts without a Unicode table: most of its text cannot be recovered.');
+    unread = parts.map((_, i) => i + 1);
   } else if (chars === 0 || (done >= 3 && chars < 20 * done)) {
     // A single short page is just a short document; several pages with next to no text are scans.
-    warnings.push('This PDF has little or no text layer (probably scanned pages). WECRAWL does not do OCR.');
+    warnings.push('This PDF has little or no text layer (probably scanned pages), and no OCR was done.');
+    unread = parts.map((_, i) => i + 1);
   } else if (doc.unmapped > chars * 0.2) {
     warnings.push('Part of this PDF uses fonts without a Unicode table: some text is missing.');
   }
@@ -832,5 +835,5 @@ export function pdfToText(buffer, { maxPages = 1000, budgetMs = 30000 } = {}) {
   const author = isDict(info) ? textString(doc.get(info.Author)).replace(/\s+/g, ' ').trim() : '';
   const text = pages.length === 1 ? (parts[0] || '')
     : parts.map((p, i) => (p ? `## Page ${i + 1}\n\n${p}` : '')).filter(Boolean).join('\n\n');
-  return { text, pages: pages.length, title, author, warnings };
+  return { text, pages: pages.length, title, author, warnings, ...(unread.length ? { scan: { parts, unread } } : {}) };
 }

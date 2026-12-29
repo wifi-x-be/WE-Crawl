@@ -185,7 +185,7 @@ function openInBrowser(url) {
 export const MACHINE = {
   open: openInBrowser,
   watch: (sites, onCopy, onOther) => (process.platform === 'win32' ? watchWindows : watchElsewhere)(sites, onCopy, onOther),
-  hasScreen: () => process.platform !== 'linux' || !!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY),
+  hasScreen: () => !['linux', 'android'].includes(process.platform) || !!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY),
 };
 
 const KEYS = process.platform === 'darwin' ? ['Cmd+A', 'Cmd+C'] : ['Ctrl+A', 'Ctrl+C'];

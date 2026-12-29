@@ -57,6 +57,8 @@ export function programs({ home = os.homedir(), platform = process.platform, env
     { id: 'antigravity', name: 'Antigravity', kind: 'json', file: at('.gemini', 'config', 'mcp_config.json') },
     { id: 'warp', name: 'Warp', kind: 'json', file: at('.warp', '.mcp.json') },
     { id: 'qwen', name: 'Qwen Code', kind: 'json', file: at('.qwen', 'settings.json') },
+    { id: 'opencode', name: 'opencode', kind: 'json', key: 'mcp', shape: 'opencode',
+      file: path.join(env.XDG_CONFIG_HOME || at('.config'), 'opencode', 'opencode.json') },
     { id: 'kimi', name: 'Kimi Code', kind: 'json', file: path.join(env.KIMI_CODE_HOME || at('.kimi-code'), 'mcp.json') },
     { id: 'zed', name: 'Zed', kind: 'json', key: 'context_servers', file: platform === 'win32' ? path.join(roaming, 'Zed', 'settings.json') : at('.config', 'zed', 'settings.json') },
     ...(platform === 'win32' ? [{ id: 'visual-studio', name: 'Visual Studio', kind: 'json', key: 'servers', file: at('.mcp.json'),
@@ -69,7 +71,9 @@ export function startWords({ local = false, node = process.execPath, bin = BIN }
   return local ? [node, bin, 'mcp'] : [...PUBLISHED];
 }
 
-const entryOf = (program, start) => (program.typed
+const entryOf = (program, start) => (program.shape === 'opencode'
+  ? { type: 'local', command: [...start], enabled: true }
+  : program.typed
   ? { type: 'stdio', command: start[0], args: start.slice(1), tools: ['*'] }
   : { command: start[0], args: start.slice(1) });
 
