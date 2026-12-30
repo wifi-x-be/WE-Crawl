@@ -24,6 +24,8 @@ by <img src="assets/wifix-logo.png" alt="WIFI·X" height="20"> **WIFI·X** &nbsp
 
 </div>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-wifi-x-be-we-crawl-48aae01a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-wifi-x-be-we-crawl-48aae01a)
+
 ---
 
 ## What you get
