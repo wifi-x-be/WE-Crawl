@@ -17,6 +17,7 @@ import { config, VERSION } from '../src/config.js';
 import { ocrEngine } from '../src/ocr.js';
 import { installSpeech, speechEngine, speechPlan } from '../src/speech.js';
 import { proxyInUse } from '../src/net.js';
+import { addFolder, FOLDER_TOOL, folders, removeFolder } from '../src/folders.js';
 import { setupCommand } from '../src/setup.js';
 import { count, counting } from '../src/counter.js';
 import { connectNetworks, networkSearch, noteSignedIn, signedInSites, signInDone, signOut } from '../src/signin.js';
@@ -31,6 +32,9 @@ Usage
   wecrawl crawl <url> [options]       read a site section, page by page
   wecrawl extract <url> [options]     structured data as JSON
   wecrawl watch <url> [options]       what changed on a page since the last look
+  wecrawl folder add <folder>         open a folder of this computer to your AI (read only)
+  wecrawl folder ask "<question>"     the passages of its documents that answer; also: folder map, folder read <file>,
+                                      folder (the list), folder remove <name>; --in <name> when you added several
   wecrawl mcp                         start the MCP server (for any MCP client: VS Code, Cursor...)
   wecrawl serve [--port 3777]         start the local HTTP API (and MCP over HTTP, on /mcp)
   wecrawl login <url>                 sign in to a site once, in WECRAWL's own browser profile
@@ -307,6 +311,26 @@ async function main() {
     case 'tools':
       process.stdout.write(`${JSON.stringify(flags.openai ? openAiTools() : flags['input-schema'] ? inputSchemaTools() : mcpTools(), null, 2)}\n`);
       return 0;
+    case 'folder': {
+      const [, act, ...words] = rest;
+      const said = words.join(' ').trim();
+      if (!act || act === 'list') {
+        const list = folders();
+        process.stdout.write(list.length ? `Open to your AI, read only:\n${list.map((f) => `  ${f.name}${f.name === f.path ? '' : `  (${f.path})`}`).join('\n')}\n` : 'No folder is open to your AI. Open one with: wecrawl folder add <folder>\n');
+        return 0;
+      }
+      if (act === 'add' && said) {
+        const map = addFolder(said);
+        const left = map.left_out.secret + map.left_out.closed;
+        process.stdout.write(`Open to your AI, read only: ${map.folder}\n${map.total} files, ${map.readable} of them documents to read.${left ? ` ${left} left closed: they may hold secrets.` : ''}\nRestart your AI program, then ask it about these documents. What it reads goes to that AI, like what you type to it.\nClose it again with: wecrawl folder remove "${path.basename(map.folder)}"\n`);
+        return 0;
+      }
+      if (act === 'remove' && said) { process.stdout.write(`Closed to your AI: ${removeFolder(said).path}\nYour documents were not touched.\n`); return 0; }
+      const ask = { map: {}, ask: { query: said }, read: { file: said } }[act];
+      if (!ask || (act !== 'map' && !said)) throw new WecrawlError('invalid_argument', 'Usage: wecrawl folder [add <folder> | ask "<question>" | map | read <file> | remove <name>]');
+      await run(FOLDER_TOOL.name, drop({ ...ask, folder: flags.in || (act === 'map' && said) || undefined }), flags);
+      return 0;
+    }
     case 'cache':
       if (target !== 'clear') throw new WecrawlError('invalid_argument', 'Usage: wecrawl cache clear');
       process.stdout.write(`Removed ${await clearCache()} cached file(s) from ${config.cacheDir}\n`);

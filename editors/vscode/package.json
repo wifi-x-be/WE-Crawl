@@ -2,7 +2,7 @@
   "name": "we-crawl",
   "displayName": "WE-Crawl",
   "description": "Lets your AI assistant read web pages, PDFs and video transcripts as Markdown, from your own computer.",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "publisher": "wifi-x",
   "license": "AGPL-3.0-only",
   "icon": "icon.png",

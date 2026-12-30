@@ -145,7 +145,7 @@ describe('what the library offers', () => {
   const FUNCTIONS = ['scrape', 'batchScrape', 'search', 'mapSite', 'crawlSite', 'extract', 'callTool', 'mcpTools', 'openAiTools', 'inputSchemaTools',
     'serveMcp', 'serveHttp', 'closeBrowsers', 'findBrowser', 'browserInfo', 'clearCache', 'pdfToText', 'parseHTML', 'select', 'selectOne',
     'fillSchema', 'recordsOf', 'microdataOf', 'stateOf',
-    'outlineOf', 'passagesOf', 'readsLikeOrders', 'htmlToMarkdown'];
+    'outlineOf', 'passagesOf', 'readsLikeOrders', 'htmlToMarkdown', 'mapFolder', 'readDocument', 'findInFolder'];
   const ARRAYS = ['FORMATS', 'SEARCH_ENGINES', 'TOOLS'];
   const STRINGS = ['VERSION'];
   const CLASSES = ['WecrawlError'];
@@ -417,7 +417,7 @@ describe('the licence and the test folder', () => {
     assert.match(guide, /^---\nname: we-crawl\ndescription: .+\n---\n/);
     assert.equal(read('editors/kiro/skills/we-crawl/SKILL.md').toString('utf8'), guide, 'Kiro gets the same guide');
     assert.ok(JSON.parse(read('editors/kiro/mcp.json')).mcpServers['we-crawl'].args[1].endsWith(`/v${pkg.version}.tar.gz`), 'Kiro starts the version of this project');
-    const known = read('src/tools.js').toString('utf8');
+    const known = read('src/tools.js').toString('utf8') + read('src/folders.js').toString('utf8');
     for (const [, name] of guide.matchAll(/`(wecrawl_\w+|scrape_results|known_fingerprint)`/g)) assert.ok(known.includes(name), name);
   });
 

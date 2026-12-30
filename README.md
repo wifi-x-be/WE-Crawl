@@ -6,6 +6,8 @@
 
 **A free web reader that runs on your machine. It turns any web page into clean Markdown for an AI agent, with a receipt.**
 
+<a href="https://wifi-x.be/we-crawl/"><img src="https://raw.githubusercontent.com/wifi-x-be/WE-Crawl/total/total.svg" alt="Pages read by WE-Crawl" height="56"></a>
+
 <a href="https://github.com/wifi-x-be/WE-Crawl"><img src="assets/buttons/star.svg" alt="Star WE-Crawl on GitHub" height="40"></a>
 <a href="https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8"><img src="assets/buttons/donate.svg" alt="Donate to WE-Crawl with PayPal" height="40"></a>
 <a href="https://github.com/wifi-x-be"><img src="assets/buttons/follow.svg" alt="Follow WIFI-X on GitHub" height="40"></a>
@@ -110,7 +112,31 @@ wecrawl doctor
 
 ## What it does
 
-Besides turning any page into clean Markdown, seven things made for AI agents.
+Besides turning any page into clean Markdown, eight things made for AI agents.
+
+### Your folders
+
+Open a folder of your computer to your AI, then ask it about your own documents.
+
+```bash
+wecrawl folder add "C:\Users\me\Documents\Work"
+wecrawl folder ask "how much was the roof?"
+```
+
+```text
+## Invoices/Invoice 2026-014 roof.pdf
+
+Replacement of 32 tiles and of the rear gutter.
+
+Total: 1,284.50 euros, 6% VAT included.
+```
+
+- **What it reads.** PDF, Word, Excel and PowerPoint (old and recent), OpenDocument, e-books, text and web pages. A scan or a photo of a page is read too, one at a time, when you name it.
+- **You decide what is open.** Only you can open a folder, with the line above; your AI cannot. `wecrawl folder` lists what is open and `wecrawl folder remove <name>` closes it.
+- **Reading only.** Nothing is written, moved or deleted. Files whose name says they hold passwords or keys stay closed.
+- **What your AI asks for goes to your AI**, like what you type to it. WE-CRAWL sends your documents to nobody else.
+
+Restart your AI program after you open the first folder: the tool `wecrawl_folder` then shows in its list.
 
 ### What is said in a video
 
@@ -224,6 +250,10 @@ With `--json`, the same receipt comes as data (shortened here):
 
 ---
 
+## New in 2.7
+
+- **Your folders, read by your AI.** Open a folder of your computer, ask a question, and the answer names the document it comes from: see [above](#your-folders).
+
 ## New in 2.6
 
 - **The proof, in one click.** With `--query`, each passage carries a link that opens the page at the sentence, highlighted: see [above](#the-passages-that-answer).
@@ -297,7 +327,7 @@ Details, and what changes for 1.x users: [CHANGELOG.md](CHANGELOG.md).
 
 ## Six tools
 
-Your AI agent gets six tools over MCP. The command line covers five of them.
+Your AI agent gets six tools over MCP, and a seventh once you open a folder. The command line covers five of them.
 
 | MCP tool | What it does | Command line |
 |---|---|---|
@@ -307,6 +337,7 @@ Your AI agent gets six tools over MCP. The command line covers five of them.
 | `wecrawl_crawl` | Follow a section of a site, page by page. | `wecrawl crawl <url> --max-pages 50` |
 | `wecrawl_batch_scrape` | Read several pages in one call. | MCP, HTTP API and library only |
 | `wecrawl_scrape` with `changes` | What changed on a page since the last look. | `wecrawl watch <url> --every 2h` |
+| `wecrawl_folder` | Read the folders you opened. In the list once you opened one. | `wecrawl folder ask "<question>"` |
 | `wecrawl_extract` | Pull out the fields you name, as JSON. | `wecrawl extract <url> --field title=h1 --field link=a.more@href` |
 
 PDF, Word, Excel, PowerPoint (old and recent), OpenDocument and e-book (EPUB) files are read too. `wecrawl --help` lists every option.
@@ -499,10 +530,10 @@ Addresses that end in `.onion` only open through [Tor](https://www.torproject.or
 
 ### The count of users and pages
 
-We would like to know whether WE-CRAWL is used, and how much. From version 2.3 it counts two things: the people who used it at least once, and the pages it read.
+We would like to know whether WE-CRAWL is used, and how much. From version 2.3 it counts two things: the people who used it at least once, and the pages and documents it read.
 
 - **How.** By downloading a tiny file from this repository's releases, where GitHub shows how often each file was downloaded: `first-use.txt` once per installation, then `pages-<n>.txt`, where `n` is a rounded number of pages (1, 2, 4, 8 and so on), once a day, and a few times more on a day when many pages are read. GitHub sees that download as it sees any other, IP address included. We see only the totals.
-- **What is never sent.** The addresses you read, your searches, the content, or any identifier.
+- **What is never sent.** The addresses you read, your searches, the names of your files, the content, or any identifier.
 - **Switch it off** with `WECRAWL_COUNT=off` or `DO_NOT_TRACK=1`. It is already off in automatic tests (`CI`) and when `WECRAWL_ALLOWED_HOSTS` is set.
 
 The code is one short file: [`src/counter.js`](src/counter.js).

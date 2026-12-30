@@ -284,7 +284,7 @@ function engine({ send, activity, open = false, extra = {} }) {
         return complete({ supportedVersions: MODERN, capabilities: { tools: {}, ...(ui ? { resources: {}, extensions: { [K_UI]: {} } } : {}) }, instructions: open ? INSTRUCTIONS_PUBLIC : INSTRUCTIONS, ttlMs: DISCOVER_TTL_MS, cacheScope: ui ? 'private' : 'public' });
       case 'tools/list':
         if (params.cursor !== undefined) return { error: { code: -32602, message: 'Invalid cursor: the tool list fits in one page.' } };
-        return complete({ tools: ui ? withPage(mcpTools({ open })) : mcpTools({ open }), ttlMs: TOOLS_TTL_MS, cacheScope: ui ? 'private' : 'public' });
+        return complete({ tools: ui ? withPage(mcpTools({ open, local: !open && !extra.server })) : mcpTools({ open, local: !open && !extra.server }), ttlMs: TOOLS_TTL_MS, cacheScope: ui ? 'private' : 'public' });
       case 'resources/list':
       case 'resources/read': {
         if (!ui) break;
@@ -346,7 +346,7 @@ function engine({ send, activity, open = false, extra = {} }) {
       case 'ping':
         return { result: {} };
       case 'tools/list':
-        return { result: { tools: pages ? withPage(mcpTools({ open })) : mcpTools({ open }) } };
+        return { result: { tools: pages ? withPage(mcpTools({ open, local: !open && !extra.server })) : mcpTools({ open, local: !open && !extra.server }) } };
       case 'resources/list':
       case 'resources/read':
         return pages ? resource(msg.method, params) : { error: { code: -32601, message: `Method not found: ${msg.method}` } };

@@ -1,6 +1,6 @@
 {
   "name": "we-crawl",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "Reads web pages, video transcripts and PDFs as clean Markdown, with a receipt for each page. Runs on your computer. Free, no account.",
   "author": {
     "name": "WIFI-X"

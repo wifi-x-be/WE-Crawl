@@ -6,6 +6,8 @@
 
 **Un lecteur du web gratuit, qui tourne sur ta machine. Il transforme n'importe quelle page web en Markdown propre pour un agent IA, avec un reçu.**
 
+<a href="https://wifi-x.be/we-crawl/"><img src="https://raw.githubusercontent.com/wifi-x-be/WE-Crawl/total/total.fr.svg" alt="Pages lues par WE-Crawl" height="56"></a>
+
 <a href="https://github.com/wifi-x-be/WE-Crawl"><img src="assets/buttons/star-fr.svg" alt="Mettre une étoile à WE-Crawl" height="40"></a>
 <a href="https://www.paypal.com/donate/?hosted_button_id=MFCNS3XNCWWT8"><img src="assets/buttons/donate-fr.svg" alt="Faire un don à WE-Crawl avec PayPal" height="40"></a>
 <a href="https://github.com/wifi-x-be"><img src="assets/buttons/follow-fr.svg" alt="Suivre WIFI-X sur GitHub" height="40"></a>
@@ -110,7 +112,31 @@ wecrawl doctor
 
 ## Ce qu'il fait
 
-En plus de transformer n'importe quelle page en Markdown propre, sept choses pensées pour les agents IA.
+En plus de transformer n'importe quelle page en Markdown propre, huit choses pensées pour les agents IA.
+
+### Tes dossiers
+
+Ouvre un dossier de ton ordinateur à ton IA, puis pose-lui des questions sur tes propres documents.
+
+```bash
+wecrawl folder add "C:\Users\moi\Documents\Travail"
+wecrawl folder ask "total de la facture de la toiture"
+```
+
+```text
+## Factures/Facture 2026-014 toiture.pdf
+
+Remplacement de 32 tuiles et de la gouttiere arriere.
+
+Total : 1 284,50 euros, TVA 6 % comprise.
+```
+
+- **Ce qu'il lit.** PDF, Word, Excel et PowerPoint (anciens et récents), OpenDocument, livres numériques, textes et pages web. Un scan ou la photo d'une page se lit aussi, un à la fois, quand tu le nommes.
+- **Tu décides de ce qui est ouvert.** Toi seul peux ouvrir un dossier, avec la ligne ci-dessus ; ton IA ne le peut pas. `wecrawl folder` liste ce qui est ouvert et `wecrawl folder remove <nom>` le referme.
+- **Lecture seule.** Rien n'est écrit, déplacé ni supprimé. Les fichiers dont le nom dit qu'ils contiennent des mots de passe ou des clés restent fermés.
+- **Ce que ton IA demande va à ton IA**, comme ce que tu lui écris. WE-CRAWL n'envoie tes documents à personne d'autre.
+
+Relance ton programme d'IA après avoir ouvert le premier dossier : l'outil `wecrawl_folder` apparaît alors dans sa liste.
 
 ### Ce qui est dit dans une vidéo
 
@@ -224,6 +250,10 @@ Avec `--json`, le même reçu arrive sous forme de données (raccourci ici) :
 
 ---
 
+## Nouveau dans la 2.7
+
+- **Tes dossiers, lus par ton IA.** Ouvre un dossier de ton ordinateur, pose une question, et la réponse nomme le document d'où elle vient : voir [plus haut](#tes-dossiers).
+
 ## Nouveau dans la 2.6
 
 - **La preuve, en un clic.** Avec `--query`, chaque passage porte un lien qui ouvre la page sur la phrase, surlignée : voir [plus haut](#les-passages-qui-répondent).
@@ -297,7 +327,7 @@ Le détail, et ce qui change pour qui utilise la 1.x : [CHANGELOG.md](CHANGELOG.
 
 ## Six outils
 
-Ton agent IA reçoit six outils via MCP. La ligne de commande en couvre cinq.
+Ton agent IA reçoit six outils via MCP, et un septième dès que tu ouvres un dossier. La ligne de commande en couvre cinq.
 
 | Outil MCP | Ce qu'il fait | Ligne de commande |
 |---|---|---|
@@ -307,6 +337,7 @@ Ton agent IA reçoit six outils via MCP. La ligne de commande en couvre cinq.
 | `wecrawl_crawl` | Parcourt une section d'un site, page par page. | `wecrawl crawl <url> --max-pages 50` |
 | `wecrawl_batch_scrape` | Lit plusieurs pages en un seul appel. | MCP, API HTTP et bibliothèque seulement |
 | `wecrawl_scrape` avec `changes` | Dit ce qui a changé sur une page depuis la dernière visite. | `wecrawl watch <url> --every 2h` |
+| `wecrawl_folder` | Lire les dossiers que tu as ouverts. Dans la liste dès que tu en ouvres un. | `wecrawl folder ask "<question>"` |
 | `wecrawl_extract` | Extrait les champs que tu nommes, en JSON. | `wecrawl extract <url> --field titre=h1 --field lien=a.more@href` |
 
 Les fichiers PDF, Word, Excel, PowerPoint (anciens et récents), OpenDocument et les livres numériques (EPUB) sont lus aussi. `wecrawl --help` liste toutes les options.
@@ -499,10 +530,10 @@ Les adresses qui finissent par `.onion` ne s'ouvrent qu'avec [Tor](https://www.t
 
 ### Le compte des utilisateurs et des pages
 
-On aimerait savoir si WE-CRAWL sert, et à quel point. Depuis la version 2.3, il compte deux choses : les personnes qui l'ont utilisé au moins une fois, et les pages qu'il a lues.
+On aimerait savoir si WE-CRAWL sert, et à quel point. Depuis la version 2.3, il compte deux choses : les personnes qui l'ont utilisé au moins une fois, et les pages et documents qu'il a lus.
 
 - **Comment.** En téléchargeant un tout petit fichier dans les versions publiées de ce dépôt, où GitHub affiche combien de fois chaque fichier a été téléchargé : `first-use.txt` une fois par installation, puis `pages-<n>.txt`, où `n` est un nombre de pages arrondi (1, 2, 4, 8, etc.), une fois par jour, et quelques fois de plus un jour où beaucoup de pages sont lues. GitHub voit ce téléchargement comme n'importe quel autre, adresse IP comprise. Nous, on ne voit que les totaux.
-- **Ce qui ne part jamais.** Les adresses que tu lis, tes recherches, le contenu, ni aucun identifiant.
+- **Ce qui ne part jamais.** Les adresses que tu lis, tes recherches, le nom de tes fichiers, le contenu, ni aucun identifiant.
 - **Pour le couper** : `WECRAWL_COUNT=off` ou `DO_NOT_TRACK=1`. Il est déjà coupé dans les tests automatiques (`CI`) et quand `WECRAWL_ALLOWED_HOSTS` est réglé.
 
 Le code tient dans un petit fichier : [`src/counter.js`](src/counter.js).

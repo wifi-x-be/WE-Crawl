@@ -9,6 +9,7 @@ import { findBrowser } from './browser.js';
 import { MACHINE } from './handover.js';
 import { passagesText } from './proof.js';
 import { count } from './counter.js';
+import { FOLDER_TOOL, folders } from './folders.js';
 import { withCard } from './live.js';
 import { scrape, batchScrape, FORMATS, windowOf } from './scrape.js';
 import { search, SEARCH_ENGINES } from './search.js';
@@ -666,7 +667,13 @@ export const TOOLS = [
   },
 ];
 
-export const toolByName = (name) => TOOLS.find((t) => t.name === name) || null;
+export const toolByName = (name) => (name === FOLDER_TOOL.name ? FOLDER_TOOL : TOOLS.find((t) => t.name === name) || null);
+
+/** The tool that reads the folders of the person: on once a folder was added, on this machine only (never over HTTP). */
+export function folderToolOn(env = process.env) {
+  const { names } = parseToolList(env.WECRAWL_TOOLS);
+  return (!names || names.has(FOLDER_TOOL.name)) && folders().length > 0;
+}
 
 // ---------------------------------------------------------------------------------------------
 // The tools of a server open to everybody ("wecrawl serve --public")
@@ -855,7 +862,7 @@ export function checkArguments(tool, args) {
 // ---------------------------------------------------------------------------------------------
 
 const SHORT = new Map([['scrape', 'wecrawl_scrape'], ['search', 'wecrawl_search'], ['map', 'wecrawl_map'], ['crawl', 'wecrawl_crawl'],
-  ['batch', 'wecrawl_batch_scrape'], ['batch_scrape', 'wecrawl_batch_scrape'], ['extract', 'wecrawl_extract']]);
+  ['batch', 'wecrawl_batch_scrape'], ['batch_scrape', 'wecrawl_batch_scrape'], ['extract', 'wecrawl_extract'], ['folder', FOLDER_TOOL.name], [FOLDER_TOOL.name, FOLDER_TOOL.name]]);
 const LITE = ['wecrawl_scrape', 'wecrawl_search', 'wecrawl_map'];
 
 /**
@@ -869,7 +876,7 @@ export function parseToolList(value) {
   const unknown = [];
   for (const w of words) {
     if (w === 'lite') LITE.forEach((x) => names.add(x));
-    else if (w === 'all' || w === '*') TOOLS.forEach((t) => names.add(t.name));
+    else if (w === 'all' || w === '*') [...TOOLS, FOLDER_TOOL].forEach((t) => names.add(t.name));
     else if (SHORT.has(w)) names.add(SHORT.get(w));
     else if (TOOLS.some((t) => t.name === w)) names.add(w);
     else unknown.push(w);
@@ -886,13 +893,17 @@ export function enabledTools(env = process.env) {
 /** What to say once at start about a WECRAWL_TOOLS value: the names it does not know. */
 export function toolListWarnings(env = process.env) {
   const { names, unknown } = parseToolList(env.WECRAWL_TOOLS);
-  const out = unknown.map((w) => `WECRAWL_TOOLS: unknown tool "${w.slice(0, 40)}" ignored. Known: scrape, search, map, crawl, batch, extract, lite.`);
+  const out = unknown.map((w) => `WECRAWL_TOOLS: unknown tool "${w.slice(0, 40)}" ignored. Known: scrape, search, map, crawl, batch, extract, folder, lite.`);
   if (!names && unknown.length) out.push('WECRAWL_TOOLS: no known tool in the list, so all the tools stay on.');
   return out;
 }
 
 /** A tool that is turned off by WECRAWL_TOOLS is refused, with the ones that are on. */
 export function assertEnabled(name, env = process.env) {
+  if (name === FOLDER_TOOL.name) {
+    if (folderToolOn(env)) return;
+    throw new WecrawlError('invalid_argument', 'No folder is open to you here. The person opens one with: wecrawl folder add <folder>');
+  }
   const on = enabledTools(env);
   if (!on.some((t) => t.name === name)) {
     throw new WecrawlError('invalid_argument', `The tool "${name}" is turned off here (WECRAWL_TOOLS). Enabled: ${on.map((t) => t.name).join(', ')}.`);
@@ -906,14 +917,14 @@ export function assertEnabled(name, env = process.env) {
 // scrape and extract can click and type in a page (actions, use_profile): they are not read-only. The others only read.
 const ACTS = new Set(['wecrawl_scrape', 'wecrawl_extract']);
 
-/** Tool list in the shape MCP expects. open: the list of a server open to everybody, where every tool only reads. */
-export function mcpTools({ open = false } = {}) {
-  const list = open ? publicTools().filter((t) => enabledTools().some((x) => x.name === t.name)) : enabledTools();
+/** Tool list in the shape MCP expects. open: the list of a server open to everybody, where every tool only reads. local: the folders of the person too. */
+export function mcpTools({ open = false, local = false } = {}) {
+  const list = open ? publicTools().filter((t) => enabledTools().some((x) => x.name === t.name)) : [...enabledTools(), ...(local && folderToolOn() ? [FOLDER_TOOL] : [])];
   return list.map((t) => {
     const reads = open || !ACTS.has(t.name);
     return {
       name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-      annotations: { readOnlyHint: reads, destructiveHint: false, idempotentHint: reads, openWorldHint: true },
+      annotations: { readOnlyHint: reads, destructiveHint: false, idempotentHint: reads, openWorldHint: t !== FOLDER_TOOL },
     };
   });
 }
@@ -941,7 +952,7 @@ export function emptyPageOf(name, data) {
  */
 export async function callTool(name, args = {}, hooks = {}) {
   const tool = hooks.open ? publicTools().find((t) => t.name === name) : toolByName(name);
-  if (!tool) throw new WecrawlError('invalid_argument', `Unknown tool "${name}". Available: ${TOOLS.map((t) => t.name).join(', ')}.`);
+  if (!tool || (tool === FOLDER_TOOL && (hooks.server || hooks.open))) throw new WecrawlError('invalid_argument', `Unknown tool "${name}". Available: ${TOOLS.map((t) => t.name).join(', ')}.`);
   if (args === null || typeof args !== 'object' || Array.isArray(args)) throw new WecrawlError('invalid_argument', 'Tool arguments must be an object.');
   const checked = checkArguments(tool, args);
   if (tool.open && Array.isArray(checked.urls) && checked.urls.length > PUBLIC_LIMITS.wecrawl_batch_scrape.urls.maxItems) {

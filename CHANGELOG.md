@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.7.0 - 2026-12-30
+
+- **Your folders, read by your AI.** `wecrawl folder add <folder>` opens a folder of your computer to your assistant: PDF, Word, Excel, PowerPoint, OpenDocument, e-books, text, web pages, and scans one at a time. Ask a question and the answer names the document it comes from. The assistant gets a map of the folder, the passages that answer, or one document.
+- **You decide what is open.** Only the command line can open a folder, never the assistant. Reading only: nothing is written, moved or deleted. Files whose name says they hold passwords or keys stay closed, links that lead outside are not followed, and `wecrawl folder remove` closes the folder again. The tool `wecrawl_folder` shows once a folder is open, on your computer, never over HTTP.
+- **From the command line too**: `wecrawl folder ask "<question>"`, `wecrawl folder map`, `wecrawl folder read <file>`.
+- **In the library**: `mapFolder`, `readDocument`, `findInFolder`.
+- **The pages read by WE-Crawl, as one number** at the top of the project page. Documents read in a folder count too.
+- Without Internet, the count waits ten minutes before it tries again, instead of a day.
+
 ## 2.6.0 - 2026-12-29
 
 - **The proof, in one click.** With `query`, each passage of a web page carries `proof`: a link that opens the page at the sentence that answers, highlighted by the browser. The text sent to an assistant shows it as "See it on the page".

@@ -15,7 +15,7 @@ import path from 'node:path';
 import { config, homeDir, HOMEPAGE } from './config.js';
 import { httpGet } from './net.js';
 
-export const COUNTER = { base: `${HOMEPAGE}/releases/download/v2.3.0`, trusted: false, timeout: 2000, every: 24 * 3600 * 1000, largest: 65536, again: 16 };
+export const COUNTER = { base: `${HOMEPAGE}/releases/download/v2.3.0`, trusted: false, timeout: 2000, every: 24 * 3600 * 1000, retry: 10 * 60 * 1000, largest: 65536, again: 16 };
 export const NOTICE = 'WE-CRAWL counts its users and the pages read: two totals, no address, no identity. WECRAWL_COUNT=off stops it.';
 
 const said = (name) => (process.env[name] || '').trim().toLowerCase();
@@ -62,12 +62,13 @@ async function settle() {
   const first = firstUse();
   const sameDay = ageOf(at('tried')) < COUNTER.every;
   const before = sameDay ? toldToday() : 0;
-  // Told less than a day ago: only much more to tell is worth another download. Tried without an answer: tomorrow.
-  if (sameDay && (!before || sizeOf(at('pages')) < Math.max(COUNTER.again, before))) return;
+  // Told less than a day ago: only much more to tell is worth another download. Tried without an answer (no Internet): ten minutes later.
+  if (sameDay && !before && ageOf(at('tried')) < COUNTER.retry) return;
+  if (sameDay && before && sizeOf(at('pages')) < Math.max(COUNTER.again, before)) return;
   if (ageOf(at('busy')) > 60000) fs.rmSync(at('busy'), { force: true });
   try { fs.writeFileSync(at('busy'), '', { flag: 'wx' }); } catch { return; } // another program is telling it
   try {
-    if (!sameDay) mark('tried');
+    if (!sameDay || !before) mark('tried');
     fs.rmSync(at('today'), { force: true });
     if (first) {
       process.stderr.write(`${NOTICE}\n`); // said before anything is sent
@@ -92,4 +93,16 @@ export function count(use = false) {
   if (use) used = true;
   queue = queue.then(settle).catch(() => {});
   return queue;
+}
+
+/**
+ * The public total, from the download numbers GitHub shows. A robot that fetches every file of the release at once is
+ * neither a reader nor 131 071 pages: what all the files have in common is taken out.
+ * @param {Array<{ name: string, download_count: number }>} assets
+ */
+export function totalOf(assets) {
+  const files = assets.map((a) => [Number(/^pages-(\d+)\.txt$/.exec(a.name)?.[1]), a.download_count]).filter(([n]) => n);
+  const sweeps = files.length ? Math.min(...files.map(([, times]) => times)) : 0;
+  const first = assets.find((a) => a.name === 'first-use.txt')?.download_count || 0;
+  return { pages: files.reduce((sum, [n, times]) => sum + n * (times - sweeps), 0), people: Math.max(0, first - sweeps), sweeps };
 }

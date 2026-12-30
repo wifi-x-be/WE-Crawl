@@ -1,6 +1,6 @@
 # WE-Crawl for VS Code
 
-WE-Crawl gives the AI assistant of your editor six tools to read the web. Pages come back as Markdown. It runs on your own computer and needs no account.
+WE-Crawl gives the AI assistant of your editor six tools to read the web. Pages come back as Markdown. It runs on your own computer and needs no account. Open a folder with `wecrawl folder add` and it reads your own documents too.
 
 ## What your AI can do with it
 

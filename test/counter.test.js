@@ -7,7 +7,7 @@ import path from 'node:path';
 import { sandbox, withEnv } from './helpers.js';
 
 const home = sandbox();
-const { COUNTER, count, counting, firstUse, pageRead } = await import('../src/counter.js');
+const { COUNTER, count, counting, firstUse, pageRead, totalOf } = await import('../src/counter.js');
 const { callTool } = await import('../src/tools.js');
 
 const asked = [];
@@ -112,3 +112,25 @@ test('a page read by a tool is counted, and its address never leaves', () => wit
     assert.equal(a.headers.referer, undefined);
   }
 }));
+
+test('without Internet the pages wait, and are told ten minutes later instead of the next day', () => withEnv(on, async () => {
+  fresh();
+  answer = 503;
+  pageRead(8);
+  await count(true);
+  asked.length = 0;
+  answer = 200;
+  await count(true);
+  assert.deepEqual(names(), [], 'not before ten minutes');
+  const old = new Date(Date.now() - COUNTER.retry - 1000);
+  fs.utimesSync(path.join(folder, 'tried'), old, old);
+  await count(true);
+  assert.deepEqual(names(), ['first-use.txt', 'pages-8.txt']);
+  assert.equal(waiting(), 0);
+}));
+
+test('a robot that takes every file adds no page and no person', () => {
+  const files = (extra) => [...Array.from({ length: 17 }, (_, k) => ({ name: `pages-${2 ** k}.txt`, download_count: 2 + (extra[2 ** k] || 0) })), { name: 'first-use.txt', download_count: 19 }];
+  assert.deepEqual(totalOf(files({ 1: 1, 8: 2, 32: 4 })), { pages: 145, people: 17, sweeps: 2 });
+  assert.deepEqual(totalOf([]), { pages: 0, people: 0, sweeps: 0 });
+});

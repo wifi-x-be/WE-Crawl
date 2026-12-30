@@ -17,6 +17,7 @@ Pick the tool from what you have:
 
 - Long page: ask `wecrawl_scrape` for `formats: ["outline"]`, then read the one section you need.
 - One question on a long page: pass it as `query` to get only the passages that answer it.
+- The person's own documents: `wecrawl_folder`, once they opened a folder. Pass `query` for the passages that answer, `file` for one document, nothing for the map. If the tool is missing, tell them to run `wecrawl folder add "<folder>"` themselves.
 - Page already read: pass its fingerprint as `known_fingerprint` to learn whether it changed.
 
 ## Rules

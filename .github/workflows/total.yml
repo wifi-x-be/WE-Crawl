@@ -1,0 +1,38 @@
+name: Total
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: total
+
+jobs:
+  total:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Update the number of pages read
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if git ls-remote --exit-code --heads origin total > /dev/null; then
+            git fetch --depth 1 origin total
+            git worktree add ../total FETCH_HEAD
+          else
+            git worktree add --detach ../total
+            cd ../total && git checkout --orphan fresh && git rm -rfq . && cd -
+          fi
+          node .github/total.mjs ../total
+          cd ../total
+          git add -A
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "WIFI-X"
+          git config user.email "wecrawl@wifi-x.be"
+          git commit -qm "$(cat total.txt) pages"
+          git push origin HEAD:refs/heads/total
