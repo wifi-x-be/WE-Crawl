@@ -14,6 +14,8 @@
 
 [Releases](https://github.com/wifi-x-be/WE-Crawl/releases) &nbsp;·&nbsp; [AGPL-3.0](LICENSE) &nbsp;·&nbsp; Node 18.19 or newer &nbsp;·&nbsp; no npm dependencies
 
+[![WE-Crawl on Glama](https://glama.ai/mcp/servers/wifi-x-be/WE-Crawl/badges/score.svg)](https://glama.ai/mcp/servers/wifi-x-be/WE-Crawl)
+
 ```bash
 npx -y github:wifi-x-be/WE-Crawl scrape https://en.wikipedia.org/wiki/Web_scraping --outline
 ```
@@ -71,6 +73,8 @@ The same thing is available to your AI agent as tools, over MCP (see [Connect yo
 ## Why choose WE-CRAWL
 
 **It reads the web for your AI, for free, on your own computer, and it proves what it read.**
+
+WE-CRAWL is a free, open-source web crawler and web scraper for AI agents. It is a self-hosted alternative to Firecrawl and Crawl4AI: no API key, no account, and your reads go straight from your machine to the site.
 
 | | WE-CRAWL | [Firecrawl](https://github.com/firecrawl/firecrawl) | [Crawl4AI](https://github.com/unclecode/crawl4ai) |
 |:---|:---:|:---:|:---:|

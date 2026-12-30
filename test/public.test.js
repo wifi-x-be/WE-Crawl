@@ -88,6 +88,8 @@ describe('MCP over HTTP', () => {
     assert.equal((await ask(open, { a: 1 })).json.error.code, -32600);
     assert.equal((await ask(open, rpc('tools/list'), { headers: { 'content-type': 'text/plain' } })).status, 415);
     assert.equal((await ask(open, null, { raw: `"${'x'.repeat(1100000)}"` })).status, 413);
+    // The same to a client that closes its connection: the answer has to reach it.
+    for (let i = 0; i < 10; i++) assert.equal((await ask(open, null, { raw: `"${'x'.repeat(8000000)}"`, headers: { connection: 'close' } })).status, 413);
   });
 
   it('on this machine, still refuses web pages and foreign names, and asks for the key when there is one', async () => {

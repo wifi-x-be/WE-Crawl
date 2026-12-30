@@ -49,7 +49,12 @@
     "cursor",
     "vscode",
     "local-first",
-    "zero-dependencies"
+    "zero-dependencies",
+    "web-crawler",
+    "web-scraper",
+    "self-hosted",
+    "open-source",
+    "firecrawl-alternative"
   ],
   "author": "WIFI-X (https://wifi-x.be)",
   "license": "AGPL-3.0-only",

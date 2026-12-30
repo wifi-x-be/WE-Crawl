@@ -25,6 +25,7 @@ export const STATUS = { invalid_argument: 400, invalid_url: 400, unauthorized: 4
   search_blocked: 502, proxy_failed: 502, no_browser: 503, browser_failed: 503, not_configured: 503, robots_unavailable: 503 };
 const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const DRAIN_CAP = 32 * 1024 * 1024;
+const DRAIN_MS = 5000;
 
 /**
  * The port a person or a script asked for: a whole number from 0 (any free port) to 65535, as a number or as digits.
@@ -45,7 +46,11 @@ function readJson(req, limit = 1024 * 1024) {
     let over = false;
     // An oversized body is refused at once, but the rest of it is still read and thrown away (up to a cap):
     // closing the connection while the client is still sending would hide the answer from it.
-    const refuse = () => { over = true; chunks.length = 0; reject(new WecrawlError('payload_too_large', 'The request body is larger than 1 MB.')); };
+    // When the connection closes after the answer (Connection: close, HTTP/1.0), the answer waits for the end of the body, a few seconds at most.
+    const closes = req.httpVersion === '1.0' || /\bclose\b/i.test(String(req.headers.connection || ''));
+    let timer;
+    const answer = () => { clearTimeout(timer); reject(new WecrawlError('payload_too_large', 'The request body is larger than 1 MB.')); };
+    const refuse = () => { over = true; chunks.length = 0; if (closes) timer = setTimeout(answer, DRAIN_MS); else answer(); };
     if (Number(req.headers['content-length']) > limit) refuse();
     req.on('data', (c) => {
       size += c.length;
@@ -54,7 +59,7 @@ function readJson(req, limit = 1024 * 1024) {
       chunks.push(c);
     });
     req.on('end', () => {
-      if (over) return;
+      if (over) { answer(); return; }
       const text = Buffer.concat(chunks).toString('utf8').trim();
       if (!text) { resolve({}); return; }
       try {
@@ -63,7 +68,7 @@ function readJson(req, limit = 1024 * 1024) {
         resolve(v);
       } catch { reject(new WecrawlError('invalid_argument', 'The request body must be a JSON object.')); }
     });
-    req.on('error', reject);
+    req.on('error', (e) => { clearTimeout(timer); reject(e); });
   });
 }
 
